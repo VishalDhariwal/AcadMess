@@ -1,0 +1,316 @@
+"""Relational, full-text, and pgvector ORM models for academic materials."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    Computed,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from acadmess.db.base import Base, TimestampMixin
+
+# Matches BAAI/bge-base-en-v1.5 output dimension.
+DEFAULT_EMBEDDING_DIM = 768
+
+
+class Subject(TimestampMixin, Base):
+    """Academic course or subject (e.g., CS401 - Natural Language Processing)."""
+
+    __tablename__ = "subjects"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    term: Mapped[str | None] = mapped_column(String(64))
+    description: Mapped[str | None] = mapped_column(Text)
+    aliases: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    syllabus_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    units: Mapped[list["CourseUnit"]] = relationship(
+        back_populates="subject", cascade="all, delete-orphan", order_by="CourseUnit.unit_order"
+    )
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="subject", cascade="all, delete-orphan", order_by="Document.doc_order"
+    )
+
+
+class CourseUnit(TimestampMixin, Base):
+    """Ordered module, week, or lecture unit within a subject."""
+
+    __tablename__ = "course_units"
+    __table_args__ = (UniqueConstraint("subject_id", "unit_order", name="uq_unit_order"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    unit_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text)
+
+    subject: Mapped["Subject"] = relationship(back_populates="units")
+    documents: Mapped[list["Document"]] = relationship(back_populates="unit")
+
+
+class Document(TimestampMixin, Base):
+    """Uploaded study file (PDF, PPTX, or DOCX) belonging to a subject."""
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        Index("ix_documents_subject_sha", "subject_id", "file_sha256"),
+        Index("ix_documents_subject_order", "subject_id", "doc_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    unit_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("course_units.id", ondelete="SET NULL")
+    )
+    doc_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    doc_type: Mapped[str] = mapped_column(String(64), default="slides", nullable=False)
+    source_filename: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    total_pages: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ingestion_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    ingestion_version: Mapped[str] = mapped_column(String(32), default="v1", nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    subject: Mapped["Subject"] = relationship(back_populates="documents")
+    unit: Mapped["CourseUnit | None"] = relationship(back_populates="documents")
+    pages: Mapped[list["Page"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", order_by="Page.page_number"
+    )
+    ingestion_jobs: Mapped[list["IngestionJob"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan"
+    )
+
+
+class Page(TimestampMixin, Base):
+    """Single rendered slide or document page preserving authoritative source provenance."""
+
+    __tablename__ = "pages"
+    __table_args__ = (UniqueConstraint("document_id", "page_number", name="uq_doc_page_num"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    slide_title: Mapped[str | None] = mapped_column(String(512))
+    section_heading: Mapped[str | None] = mapped_column(String(512))
+    raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    clean_markdown: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    speaker_notes: Mapped[str | None] = mapped_column(Text)
+    rendered_image_key: Mapped[str | None] = mapped_column(String(1024))
+    has_visuals: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_tables: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_equations: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    visual_complexity: Mapped[str] = mapped_column(String(32), default="low", nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    document: Mapped["Document"] = relationship(back_populates="pages")
+    chunks: Mapped[list["Chunk"]] = relationship(
+        back_populates="page", cascade="all, delete-orphan", order_by="Chunk.chunk_index"
+    )
+    visual_assets: Mapped[list["VisualAsset"]] = relationship(
+        back_populates="page", cascade="all, delete-orphan", order_by="VisualAsset.asset_index"
+    )
+    tables: Mapped[list["StructuredTable"]] = relationship(
+        back_populates="page", cascade="all, delete-orphan", order_by="StructuredTable.table_index"
+    )
+
+
+class Chunk(TimestampMixin, Base):
+    """Searchable child passage linked to its parent Page, Document, and Subject."""
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("page_id", "chunk_index", name="uq_page_chunk_idx"),
+        Index("ix_chunks_subject_doc", "subject_id", "document_id"),
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index("ix_chunks_tsv_gin", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_chunks_content_trgm",
+            "content",
+            postgresql_using="gin",
+            postgresql_ops={"content": "gin_trgm_ops"},
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_type: Mapped[str] = mapped_column(String(64), default="text", nullable=False)
+    heading_path: Mapped[str | None] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    contextual_text: Mapped[str] = mapped_column(Text, nullable=False)
+    bbox_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(DEFAULT_EMBEDDING_DIM))
+    tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english', coalesce(heading_path, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(content, '')), 'B')",
+            persisted=True,
+        ),
+        nullable=False,
+    )
+
+    page: Mapped["Page"] = relationship(back_populates="chunks")
+
+
+class VisualAsset(TimestampMixin, Base):
+    """Diagram, chart, figure, or equation crop preserved with optional text/LaTeX metadata."""
+
+    __tablename__ = "visual_assets"
+    __table_args__ = (
+        UniqueConstraint("page_id", "asset_index", name="uq_page_asset_idx"),
+        Index("ix_visual_assets_subject_doc", "subject_id", "document_id"),
+        Index(
+            "ix_visual_assets_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index("ix_visual_assets_tsv_gin", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_visual_assets_desc_trgm",
+            "description",
+            postgresql_using="gin",
+            postgresql_ops={"description": "gin_trgm_ops"},
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    asset_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(64), default="image", nullable=False)
+    title: Mapped[str | None] = mapped_column(String(512))
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    extracted_latex: Mapped[str | None] = mapped_column(Text)
+    image_storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    bbox_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    confidence: Mapped[str] = mapped_column(String(32), default="unverified", nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(DEFAULT_EMBEDDING_DIM))
+    tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english', coalesce(title, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(description, '')), 'B') || "
+            "setweight(to_tsvector('english', coalesce(extracted_latex, '')), 'C')",
+            persisted=True,
+        ),
+        nullable=False,
+    )
+
+    page: Mapped["Page"] = relationship(back_populates="visual_assets")
+
+
+class StructuredTable(TimestampMixin, Base):
+    """Structured table extracted from a slide or document page."""
+
+    __tablename__ = "structured_tables"
+    __table_args__ = (
+        UniqueConstraint("page_id", "table_index", name="uq_page_table_idx"),
+        Index("ix_structured_tables_subject_doc", "subject_id", "document_id"),
+        Index(
+            "ix_structured_tables_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index("ix_structured_tables_tsv_gin", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_structured_tables_md_trgm",
+            "markdown_table",
+            postgresql_using="gin",
+            postgresql_ops={"markdown_table": "gin_trgm_ops"},
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    table_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    caption: Mapped[str | None] = mapped_column(String(512))
+    headers_json: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    rows_json: Mapped[list[list[str]]] = mapped_column(JSONB, default=list, nullable=False)
+    markdown_table: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    summary_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(DEFAULT_EMBEDDING_DIM))
+    tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english', coalesce(caption, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(summary_text, '')), 'B') || "
+            "setweight(to_tsvector('english', coalesce(markdown_table, '')), 'C')",
+            persisted=True,
+        ),
+        nullable=False,
+    )
+
+    page: Mapped["Page"] = relationship(back_populates="tables")
+
+
+class IngestionJob(TimestampMixin, Base):
+    """Audit trail and status tracking for asynchronous document ingestion runs."""
+
+    __tablename__ = "ingestion_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), default="pending", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stats_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    document: Mapped["Document"] = relationship(back_populates="ingestion_jobs")

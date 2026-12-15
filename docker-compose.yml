@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: acadmess-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-acadmess}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acadmess}
+      POSTGRES_DB: ${POSTGRES_DB:-acadmess}
+    ports:
+      - "5432:5432"
+    volumes:
+      - acadmess_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-acadmess} -d ${POSTGRES_DB:-acadmess}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  libreoffice:
+    build:
+      context: ./docker/libreoffice
+    container_name: acadmess-libreoffice
+    restart: unless-stopped
+    volumes:
+      - ./data/render_tmp:/work
+
+volumes:
+  acadmess_pgdata:

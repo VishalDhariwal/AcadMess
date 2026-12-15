@@ -1,0 +1,57 @@
+"""Abstract storage protocol and deterministic academic key helpers."""
+
+from pathlib import Path
+from typing import Protocol
+
+
+class StorageBackend(Protocol):
+    """Interface for storing original documents and rendered visual assets."""
+
+    def save_bytes(self, key: str, data: bytes) -> str:
+        """Persist raw bytes under ``key`` and return the stored key."""
+        ...
+
+    def read_bytes(self, key: str) -> bytes:
+        """Read and return raw bytes stored at ``key``."""
+        ...
+
+    def exists(self, key: str) -> bool:
+        """Return True if an object exists at ``key``."""
+        ...
+
+    def delete(self, key: str) -> None:
+        """Remove object at ``key`` if it exists."""
+        ...
+
+    def resolve_path(self, key: str) -> Path:
+        """Return a local filesystem path for ``key`` when supported."""
+        ...
+
+
+def document_source_key(subject_id: str, document_id: str, filename: str) -> str:
+    """Build deterministic key for an uploaded source file."""
+    safe_name = Path(filename).name
+    return f"subjects/{subject_id}/docs/{document_id}/source/{safe_name}"
+
+
+def page_image_key(
+    subject_id: str, document_id: str, page_number: int, ext: str = "webp"
+) -> str:
+    """Build deterministic key for a rendered slide or PDF page image."""
+    clean_ext = ext.lstrip(".")
+    return f"subjects/{subject_id}/docs/{document_id}/pages/page_{page_number:04d}.{clean_ext}"
+
+
+def asset_image_key(
+    subject_id: str,
+    document_id: str,
+    page_number: int,
+    asset_index: int,
+    ext: str = "png",
+) -> str:
+    """Build deterministic key for a cropped diagram, chart, or equation asset."""
+    clean_ext = ext.lstrip(".")
+    return (
+        f"subjects/{subject_id}/docs/{document_id}/assets/"
+        f"page_{page_number:04d}_asset_{asset_index:03d}.{clean_ext}"
+    )

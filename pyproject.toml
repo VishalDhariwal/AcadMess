@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "acadmess"
+version = "0.1.0"
+description = "Personal Academic Knowledge Engine exposed via MCP and FastAPI"
+readme = "personal-academic-knowledge-engine.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "alembic>=1.14.0,<2.0.0",
+    "docling>=2.15.0,<3.0.0",
+    "pgvector>=0.3.6,<0.5.0",
+    "pillow>=10.4.0,<13.0.0",
+    "psycopg[binary]>=3.2.0,<4.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "pydantic-settings>=2.5.0,<3.0.0",
+    "pymupdf>=1.24.0,<2.0.0",
+    "python-docx>=1.1.2,<2.0.0",
+    "python-pptx>=1.0.2,<2.0.0",
+    "sqlalchemy>=2.0.35,<3.0.0",
+    "typer>=0.12.5,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "pytest-asyncio>=0.24.0,<1.0.0",
+    "ruff>=0.7.0,<1.0.0",
+]
+
+[project.scripts]
+acadmess = "acadmess.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/acadmess"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
