@@ -6,7 +6,8 @@ build-backend = "hatchling.build"
 name = "acadmess"
 version = "0.1.0"
 description = "Personal Academic Knowledge Engine exposed via MCP and FastAPI"
-readme = "personal-academic-knowledge-engine.md"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "alembic>=1.14.0,<2.0.0",
@@ -42,7 +43,7 @@ packages = ["src/acadmess"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 
 [tool.ruff]
 target-version = "py311"

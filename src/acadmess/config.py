@@ -17,7 +17,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str = "postgresql+psycopg://acadmess:acadmess@localhost:5432/acadmess"
+    database_url: str = "postgresql+psycopg://acadmess:acadmess@localhost:5433/acadmess"
     storage_root: Path = Path("./data/storage")
     render_tmp_dir: Path = Path("./data/render_tmp")
 
@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     vision_max_assets_per_doc: int = 50
     libreoffice_mode: Literal["docker", "local"] = "docker"
     libreoffice_service: str = "libreoffice"
+
+    api_bearer_token: str | None = None
+    protect_ui: bool = False
 
 
 @lru_cache(maxsize=1)

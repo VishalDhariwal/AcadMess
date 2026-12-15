@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from acadmess.api.auth import BearerAuthMiddleware
 from acadmess.api.deps import ApiContainer
 from acadmess.api.inspector_ui import router as ui_router
 from acadmess.api.routes_courses import router as courses_router
@@ -51,5 +52,12 @@ def create_app(
 
     if mcp_server is not None:
         app.mount("/mcp", mcp_server.streamable_http_app())
+
+    if active_container.settings.api_bearer_token:
+        app.add_middleware(
+            BearerAuthMiddleware,
+            token=active_container.settings.api_bearer_token,
+            protect_ui=active_container.settings.protect_ui,
+        )
 
     return app

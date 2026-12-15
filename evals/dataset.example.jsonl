@@ -1,0 +1,3 @@
+{"id": "q1", "subject_code": "CS401", "query": "How does the forget gate work in an LSTM?", "expected_doc_title": "Lecture 3", "expected_page": 14, "expect_in_syllabus": true}
+{"id": "q2", "subject_code": "CS401", "query": "TF-IDF formula and intuition", "expected_doc_title": "Lecture 2", "expected_page": 6, "expect_in_syllabus": true}
+{"id": "q3", "subject_code": "CS401", "query": "Explain quantum error correction surface codes", "expected_doc_title": null, "expected_page": null, "expect_in_syllabus": false}

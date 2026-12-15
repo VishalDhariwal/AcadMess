@@ -1,0 +1,136 @@
+# Acadmess — Personal Academic Knowledge Engine
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.11–3.13](https://img.shields.io/badge/python-3.11--3.13-blue)
+
+A local-first, course-aware, multimodal academic knowledge base exposed via **MCP** (Model Context Protocol) and **FastAPI** so AI assistants like **Claude Desktop** and **ChatGPT** can tutor you using your own university slides, PDFs, and Word documents—instead of generic, off-syllabus answers.
+
+---
+
+## Why Acadmess?
+
+General-purpose LLMs know a subject broadly, but they don't know *your* professor's syllabus order, definitions, notation, diagrams, or worked examples. Uploading dozens of files into every chat wastes context and breaks across conversations.
+
+Acadmess keeps your course materials in one persistent, structured knowledge engine and lets any compatible AI assistant retrieve **only the relevant slides, tables, speaker notes, and slide images** on demand.
+
+---
+
+## Key Features
+
+- **Course-Aware Hierarchy**: Organizes materials by `Subject` → ordered `CourseUnit` → `Document` → `Page/Slide`, supporting *"teach me from the beginning"* workflows.
+- **Multimodal Preservation (`.pptx`, `.pdf`, `.docx`)**:
+  - **PPTX**: Native `python-pptx` extraction (reading-order text, native tables, embedded images, **speaker notes**, Office math flags) + headless Docker LibreOffice slide rendering.
+  - **PDF**: `Docling` layout, reading-order, and `TableFormer` table extraction + `PyMuPDF` full-page rendering and figure/equation cropping.
+  - **DOCX**: LibreOffice → PDF rendering with `python-docx` fallback.
+- **Hybrid Retrieval & Trust Pipeline**:
+  - `pgvector` dense cosine search (`BAAI/bge-base-en-v1.5`, 768-dim) + PostgreSQL `tsvector` full-text + `pg_trgm` trigram search.
+  - Reciprocal Rank Fusion (RRF) + cross-encoder reranking (`BAAI/bge-reranker-base`).
+  - **Subject ambiguity detection** (asks to clarify when unscoped queries span multiple courses) and **evidence confidence gating** (flags weak/out-of-syllabus coverage).
+- **Read-Only MCP Server (STDIO + Streamable HTTP)**:
+  - `list_subjects`, `get_course_outline`, `search_course_materials`, `search_visual_assets`, `get_slide_content` (up to 8-page ranges), `get_slide_image` (returns rendered slide/asset `PNG`), and `get_related_slides`.
+- **FastAPI Management API & Side-by-Side Slide Inspector UI**:
+  - Upload files, manage courses/units, view rendered slide images side-by-side with extracted Markdown/speaker notes/tables, and edit visual asset descriptions.
+- **Optional Vision LLM Enrichment**:
+  - Inactive by default (`ACADMESS_VISION_PROVIDER=noop`); pluggable `GeminiVisionProvider` ready when you want automated diagram & LaTeX descriptions.
+
+---
+
+## Architecture
+
+```text
+AI Assistants (Claude Desktop STDIO / ChatGPT Streamable HTTP)
+                        │
+                        ▼
+             FastMCP Server (/mcp)
+                        │
+     ┌──────────────────┴──────────────────┐
+     ▼                                     ▼
+Core Retrieval & Context Engine      FastAPI Management API & Slide Inspector UI
+(pgvector + FTS + pg_trgm + RRF)     (Upload, Reprocess, Inspect, Edit Assets)
+     │                                     │
+     └──────────────────┬──────────────────┘
+                        ▼
+   PostgreSQL 16 (pgvector + pg_trgm)  +  Local Storage (./data/storage)
+                        ▲
+                        │
+   Async Multimodal Ingestion (Docling, PyMuPDF, python-pptx, Docker LibreOffice)
+```
+
+---
+
+## Quickstart (Local-First)
+
+### 1. Prerequisites
+- Python **3.11–3.13** and [`uv`](https://docs.astral.sh/uv/)
+- **Docker** & **Docker Compose**
+
+### 2. Clone & Configure
+```bash
+git clone https://github.com/<your-username>/Acadmess.git
+cd Acadmess
+cp .env.example .env
+uv sync --extra dev
+```
+*(By default, Docker Postgres binds to host port **`5433`** to avoid conflicting with any local PostgreSQL instance on `5432`.)*
+
+### 3. Start PostgreSQL (`pgvector` + `pg_trgm`) and Headless LibreOffice
+```bash
+docker compose up -d --build
+uv run alembic upgrade head
+uv run acadmess db check
+```
+
+### 4. Ingest Study Materials (`.pdf`, `.pptx`, `.docx`)
+**Via CLI:**
+```bash
+uv run acadmess subject create --code CS401 --name "Natural Language Processing" --term "Fall 2026"
+uv run acadmess unit create --subject CS401 --order 1 --title "Tokenization & Language Models"
+uv run acadmess ingest file path/to/lecture01.pptx --subject CS401 --unit 1 --doc-order 1
+```
+
+**Or via Web Dashboard & Slide Inspector UI:**
+```bash
+uv run acadmess api serve --host 127.0.0.1 --port 8080
+```
+Open `http://127.0.0.1:8080` to create courses, upload files, and inspect rendered slides side-by-side with extracted text, tables, and speaker notes.
+
+### 5. Connect an AI Assistant
+
+#### Claude Desktop (Local STDIO)
+```bash
+uv run acadmess mcp claude-config
+```
+Paste the printed JSON into `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) and restart Claude Desktop.
+
+#### ChatGPT Web (Streamable HTTP via Tunnel)
+1. Start the server: `uv run acadmess api serve --host 127.0.0.1 --port 8080`
+2. Expose it over HTTPS (e.g. Cloudflare Tunnel):
+   ```bash
+   cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080 --http-host-header localhost:8080
+   ```
+3. Add the generated `https://<tunnel-url>/mcp/` in ChatGPT's custom MCP connector settings. *(Set `ACADMESS_API_BEARER_TOKEN` in `.env` when using Bearer auth.)*
+
+### 6. Optional: Enable Gemini Vision Enrichment Later
+Vision enrichment is disabled by default (`ACADMESS_VISION_PROVIDER=noop`). To enable it later:
+1. Set `ACADMESS_VISION_PROVIDER=gemini` and `ACADMESS_GEMINI_API_KEY=...` in `.env`.
+2. Run `uv run acadmess ingest enrich <document_id>` and `uv run acadmess index backfill`.
+
+---
+
+## Testing & Evaluations
+
+```bash
+uv run ruff check src tests alembic evals
+uv run pytest -v
+uv run python evals/run_eval.py evals/dataset.example.jsonl
+```
+
+---
+
+## Contributing
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, architecture notes, and pull request guidelines.
+
+## License
+
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
