@@ -106,8 +106,9 @@ Paste the printed JSON into `~/Library/Application Support/Claude/claude_desktop
 1. Start the server: `uv run acadmess api serve --host 127.0.0.1 --port 8080`
 2. Expose it over HTTPS (e.g. Cloudflare Tunnel):
    ```bash
-   cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080 --http-host-header localhost:8080
+   cloudflared tunnel --url http://127.0.0.1:8080 --http-host-header localhost:8080 --protocol http2
    ```
+   *(If `trycloudflare.com` quick tunnels fail or fail DNS lookup, retry once or use a named tunnel / `ngrok http 8080`.)*
 3. Add the generated `https://<tunnel-url>/mcp/` in ChatGPT's custom MCP connector settings. *(Use `ACADMESS_API_BEARER_TOKEN` in `.env` for single-user Bearer auth, or enable Organization OAuth mode below.)*
 
 ### 6. Organization Mode (University Multi-Tenant OAuth 2.1 + Semester Isolation)

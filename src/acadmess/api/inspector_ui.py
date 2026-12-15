@@ -256,11 +256,15 @@ document.getElementById('subject-form').addEventListener('submit', async (e) => 
 document.getElementById('curriculum-form').addEventListener('submit', async (e) => {{
   e.preventDefault();
   const fd = new FormData(e.target);
+  const sel = e.target.querySelector('select[name="subject_code"]');
+  const uni = (sel && sel.selectedOptions.length && sel.selectedOptions[0].dataset.uni)
+    ? sel.selectedOptions[0].dataset.uni
+    : fd.get('university');
   const res = await fetch('/api/curriculum', {{
     method: 'POST',
     headers: {{'Content-Type': 'application/json'}},
     body: JSON.stringify({{
-      university: fd.get('university'),
+      university: uni,
       program: fd.get('program'),
       semester: Number(fd.get('semester')),
       subject_code: fd.get('subject_code'),

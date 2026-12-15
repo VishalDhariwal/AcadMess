@@ -42,6 +42,7 @@ def _auth_client(tmp_path: Path, *, token: str | None, protect_ui: bool = False)
             return [0.1] * 768
 
     cfg = Settings(
+        org_mode=False,
         storage_root=tmp_path / "storage",
         api_bearer_token=token,
         protect_ui=protect_ui,

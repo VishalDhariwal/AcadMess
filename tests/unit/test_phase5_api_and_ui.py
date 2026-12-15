@@ -11,6 +11,7 @@ from pptx import Presentation
 
 from acadmess.api.app import create_app
 from acadmess.api.deps import ApiContainer
+from acadmess.config import Settings
 from acadmess.db.models import CourseUnit, Document, Page, StructuredTable, Subject, VisualAsset
 from acadmess.ingestion.docx_parser import DocxParser
 from acadmess.ingestion.pdf_parser import PdfParser
@@ -207,6 +208,7 @@ def _build_test_client(tmp_path: Path):
         reranker_provider=NoOpRerankerProvider(),
     )
     container = ApiContainer(
+        settings=Settings(org_mode=False),
         session_provider=_session_provider,
         storage=storage,
         ingestion_service=ingestion_svc,
