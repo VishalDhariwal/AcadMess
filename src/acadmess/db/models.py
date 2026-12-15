@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -29,9 +30,13 @@ class Subject(TimestampMixin, Base):
     """Academic course or subject (e.g., CS401 - Natural Language Processing)."""
 
     __tablename__ = "subjects"
+    __table_args__ = (UniqueConstraint("university", "code", name="uq_subject_uni_code"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    university: Mapped[str] = mapped_column(
+        String(128), default="Default", server_default="Default", nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     term: Mapped[str | None] = mapped_column(String(64))
     description: Mapped[str | None] = mapped_column(Text)
@@ -43,6 +48,12 @@ class Subject(TimestampMixin, Base):
     )
     documents: Mapped[list["Document"]] = relationship(
         back_populates="subject", cascade="all, delete-orphan", order_by="Document.doc_order"
+    )
+    offerings: Mapped[list["SemesterCourse"]] = relationship(
+        back_populates="subject", cascade="all, delete-orphan"
+    )
+    enrollments: Mapped[list["Enrollment"]] = relationship(
+        back_populates="subject", cascade="all, delete-orphan"
     )
 
 
@@ -90,6 +101,9 @@ class Document(TimestampMixin, Base):
     total_pages: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     ingestion_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     ingestion_version: Mapped[str] = mapped_column(String(32), default="v1", nullable=False)
+    is_published: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
     subject: Mapped["Subject"] = relationship(back_populates="documents")
@@ -314,3 +328,131 @@ class IngestionJob(TimestampMixin, Base):
     stats_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
     document: Mapped["Document"] = relationship(back_populates="ingestion_jobs")
+
+
+class User(TimestampMixin, Base):
+    """Admin, faculty, or student account with academic affiliation."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
+    university: Mapped[str | None] = mapped_column(String(128))
+    program: Mapped[str | None] = mapped_column(String(128))
+    current_semester: Mapped[int | None] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+
+    enrollments: Mapped[list["Enrollment"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class SemesterCourse(TimestampMixin, Base):
+    """Curriculum mapping assigning core and elective subjects to program semesters."""
+
+    __tablename__ = "semester_courses"
+    __table_args__ = (
+        UniqueConstraint(
+            "university",
+            "program",
+            "semester",
+            "subject_id",
+            name="uq_semester_course_offering",
+        ),
+        Index("ix_semester_courses_lookup", "university", "program", "semester"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    university: Mapped[str] = mapped_column(String(128), nullable=False)
+    program: Mapped[str] = mapped_column(String(128), nullable=False)
+    semester: Mapped[int] = mapped_column(Integer, nullable=False)
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    is_elective: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    elective_group: Mapped[str | None] = mapped_column(String(128))
+
+    subject: Mapped["Subject"] = relationship(back_populates="offerings")
+
+
+class Enrollment(TimestampMixin, Base):
+    """Explicit student-to-subject authorization record."""
+
+    __tablename__ = "enrollments"
+    __table_args__ = (
+        UniqueConstraint("user_id", "subject_id", name="uq_user_subject_enrollment"),
+        Index("ix_enrollments_user_status", "user_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    role_in_course: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+
+    user: Mapped["User"] = relationship(back_populates="enrollments")
+    subject: Mapped["Subject"] = relationship(back_populates="enrollments")
+
+
+class OAuthClient(TimestampMixin, Base):
+    """Registered OAuth 2.1 client (Dynamic Client Registration)."""
+
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(String(128))
+    client_info_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+class OAuthCode(TimestampMixin, Base):
+    """Short-lived PKCE authorization code bound to an authenticated user."""
+
+    __tablename__ = "oauth_codes"
+
+    code: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    code_challenge: Mapped[str] = mapped_column(String(255), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    scopes_json: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    resource: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+
+
+class OAuthToken(TimestampMixin, Base):
+    """Hashed OAuth 2.1 access and refresh tokens linked to a user."""
+
+    __tablename__ = "oauth_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(128), unique=True)
+    client_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    scopes_json: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    resource: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )

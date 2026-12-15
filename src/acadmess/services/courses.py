@@ -3,11 +3,11 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from acadmess.db.models import CourseUnit, Subject
+from acadmess.db.models import CourseUnit, SemesterCourse, Subject
 
 
 class CourseService:
-    """CRUD and lookup operations for subjects and ordered course units."""
+    """CRUD and lookup operations for subjects, semester offerings, and units."""
 
     def create_subject(
         self,
@@ -15,16 +15,23 @@ class CourseService:
         *,
         code: str,
         name: str,
+        university: str = "Default",
         term: str | None = None,
         description: str | None = None,
         aliases: list[str] | None = None,
     ) -> Subject:
         normalized_code = code.strip().upper()
-        existing = self.get_subject_by_code(session, normalized_code)
+        normalized_uni = university.strip() or "Default"
+        existing = self.get_subject_by_code(
+            session, normalized_code, university=normalized_uni
+        )
         if existing is not None:
-            raise ValueError(f"Subject with code {normalized_code!r} already exists.")
+            raise ValueError(
+                f"Subject with code {normalized_code!r} at {normalized_uni!r} already exists."
+            )
 
         subject = Subject(
+            university=normalized_uni,
             code=normalized_code,
             name=name.strip(),
             term=term.strip() if term else None,
@@ -36,15 +43,99 @@ class CourseService:
         session.flush()
         return subject
 
-    def get_subject_by_code(self, session: Session, code: str) -> Subject | None:
+    def get_subject_by_code(
+        self, session: Session, code: str, *, university: str | None = None
+    ) -> Subject | None:
         normalized_code = code.strip().upper()
         stmt = select(Subject).where(Subject.code == normalized_code)
-        return session.scalar(stmt)
+        if university is not None:
+            stmt = stmt.where(Subject.university == university.strip())
+            return session.scalar(stmt)
+        matches = list(session.scalars(stmt).all())
+        if len(matches) > 1:
+            raise ValueError(
+                f"Multiple universities have subject {normalized_code!r}; specify university."
+            )
+        return matches[0] if matches else None
 
-    def list_subjects(self, session: Session, *, term: str | None = None) -> list[Subject]:
-        stmt = select(Subject).order_by(Subject.code)
+    def list_subjects(
+        self,
+        session: Session,
+        *,
+        term: str | None = None,
+        university: str | None = None,
+    ) -> list[Subject]:
+        stmt = select(Subject).order_by(Subject.university, Subject.code)
         if term:
             stmt = stmt.where(Subject.term == term)
+        if university:
+            stmt = stmt.where(Subject.university == university.strip())
+        return list(session.scalars(stmt).all())
+
+    def assign_semester_course(
+        self,
+        session: Session,
+        *,
+        university: str,
+        program: str,
+        semester: int,
+        subject_code: str,
+        is_elective: bool = False,
+        elective_group: str | None = None,
+    ) -> SemesterCourse:
+        if not (1 <= semester <= 8):
+            raise ValueError("semester must be between 1 and 8.")
+        uni = university.strip()
+        prog = program.strip()
+        subj = self.get_subject_by_code(session, subject_code, university=uni)
+        if subj is None:
+            raise ValueError(f"Subject {subject_code!r} at {uni!r} not found.")
+
+        existing = session.scalar(
+            select(SemesterCourse).where(
+                SemesterCourse.university == uni,
+                SemesterCourse.program == prog,
+                SemesterCourse.semester == semester,
+                SemesterCourse.subject_id == subj.id,
+            )
+        )
+        if existing is not None:
+            existing.is_elective = is_elective
+            existing.elective_group = elective_group
+            session.flush()
+            return existing
+
+        offering = SemesterCourse(
+            university=uni,
+            program=prog,
+            semester=semester,
+            subject_id=subj.id,
+            is_elective=is_elective,
+            elective_group=elective_group,
+        )
+        session.add(offering)
+        session.flush()
+        return offering
+
+    def list_semester_courses(
+        self,
+        session: Session,
+        *,
+        university: str | None = None,
+        program: str | None = None,
+        semester: int | None = None,
+    ) -> list[SemesterCourse]:
+        stmt = select(SemesterCourse).order_by(
+            SemesterCourse.university,
+            SemesterCourse.program,
+            SemesterCourse.semester,
+        )
+        if university:
+            stmt = stmt.where(SemesterCourse.university == university.strip())
+        if program:
+            stmt = stmt.where(SemesterCourse.program == program.strip())
+        if semester is not None:
+            stmt = stmt.where(SemesterCourse.semester == semester)
         return list(session.scalars(stmt).all())
 
     def create_unit(
@@ -55,8 +146,11 @@ class CourseService:
         unit_order: int,
         title: str,
         summary: str | None = None,
+        university: str | None = None,
     ) -> CourseUnit:
-        subject = self.get_subject_by_code(session, subject_code)
+        subject = self.get_subject_by_code(
+            session, subject_code, university=university
+        )
         if subject is None:
             raise ValueError(f"Subject {subject_code!r} not found.")
 

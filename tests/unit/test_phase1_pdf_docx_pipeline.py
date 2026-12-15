@@ -232,6 +232,11 @@ class _FakeSession:
             return self.documents[0] if self.documents else None
         return None
 
+    def scalars(self, stmt):
+        row = self.scalar(stmt)
+        rows = [row] if row is not None else []
+        return SimpleNamespace(all=lambda: rows)
+
     def add(self, obj: object) -> None:
         if getattr(obj, "id", None) is None and hasattr(obj, "id"):
             obj.id = uuid.uuid4()

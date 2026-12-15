@@ -19,26 +19,33 @@ from acadmess.mcp.server import build_mcp_server
 from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
+from acadmess.services.users import UserService
 from acadmess.storage.local import LocalFilesystemStorage
 
 app = typer.Typer(help="Acadmess: Personal Academic Knowledge Engine CLI")
 db_app = typer.Typer(help="Database diagnostics and utilities")
 subject_app = typer.Typer(help="Manage academic subjects/courses")
+curriculum_app = typer.Typer(help="Map subjects to university programs and semesters")
 unit_app = typer.Typer(help="Manage ordered lecture units within a subject")
 ingest_app = typer.Typer(help="Ingest and inspect study materials")
 index_app = typer.Typer(help="Compute and backfill vector embeddings")
 search_app = typer.Typer(help="Test course-aware hybrid search")
 mcp_app = typer.Typer(help="Run and configure the Acadmess MCP server")
 api_app = typer.Typer(help="Run the FastAPI management API and Slide Inspector UI")
+admin_app = typer.Typer(help="Bootstrap admin accounts")
+user_app = typer.Typer(help="Manage users and course enrollments")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
+app.add_typer(curriculum_app, name="curriculum")
 app.add_typer(unit_app, name="unit")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(index_app, name="index")
 app.add_typer(search_app, name="search")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(api_app, name="api")
+app.add_typer(admin_app, name="admin")
+app.add_typer(user_app, name="user")
 
 
 @app.command("info")
@@ -73,6 +80,9 @@ def db_check() -> None:
 def subject_create(
     code: Annotated[str, typer.Option("--code", help="Course code, e.g. CS401")],
     name: Annotated[str, typer.Option("--name", help="Course name")],
+    university: Annotated[
+        str, typer.Option("--university", help="University identifier")
+    ] = "Default",
     term: Annotated[str | None, typer.Option("--term", help="Semester/term")] = None,
     description: Annotated[
         str | None, typer.Option("--description", help="Course summary")
@@ -82,25 +92,88 @@ def subject_create(
     svc = CourseService()
     with session_scope() as session:
         subj = svc.create_subject(
-            session, code=code, name=name, term=term, description=description
+            session,
+            code=code,
+            name=name,
+            university=university,
+            term=term,
+            description=description,
         )
-        typer.echo(f"Created subject {subj.code}: {subj.name} (id={subj.id})")
+        typer.echo(
+            f"Created subject [{subj.university}] {subj.code}: {subj.name} (id={subj.id})"
+        )
 
 
 @subject_app.command("list")
 def subject_list(
     term: Annotated[str | None, typer.Option("--term")] = None,
+    university: Annotated[str | None, typer.Option("--university")] = None,
 ) -> None:
     """List registered subjects."""
     svc = CourseService()
     with session_scope() as session:
-        subjects = svc.list_subjects(session, term=term)
+        subjects = svc.list_subjects(session, term=term, university=university)
         if not subjects:
             typer.echo("No subjects found.")
             return
         for subj in subjects:
             term_part = f" [{subj.term}]" if subj.term else ""
-            typer.echo(f"{subj.code}: {subj.name}{term_part} (id={subj.id})")
+            typer.echo(
+                f"[{subj.university}] {subj.code}: {subj.name}{term_part} (id={subj.id})"
+            )
+
+
+@curriculum_app.command("assign")
+def curriculum_assign(
+    university: Annotated[str, typer.Option("--university", help="University name")],
+    program: Annotated[str, typer.Option("--program", help="Degree/program, e.g. B.Tech CSE")],
+    semester: Annotated[int, typer.Option("--semester", help="Semester 1-8")],
+    subject: Annotated[str, typer.Option("--subject", help="Subject code")],
+    elective: Annotated[bool, typer.Option("--elective", help="Mark as elective course")] = False,
+    group: Annotated[
+        str | None, typer.Option("--group", help="Optional elective group label")
+    ] = None,
+) -> None:
+    """Assign a subject to a university program semester (core or elective)."""
+    svc = CourseService()
+    with session_scope() as session:
+        offering = svc.assign_semester_course(
+            session,
+            university=university,
+            program=program,
+            semester=semester,
+            subject_code=subject,
+            is_elective=elective,
+            elective_group=group,
+        )
+        kind = "elective" if offering.is_elective else "core"
+        typer.echo(
+            f"Assigned {subject.upper()} to {offering.university} | {offering.program} | "
+            f"Sem {offering.semester} ({kind})"
+        )
+
+
+@curriculum_app.command("list")
+def curriculum_list(
+    university: Annotated[str | None, typer.Option("--university")] = None,
+    program: Annotated[str | None, typer.Option("--program")] = None,
+    semester: Annotated[int | None, typer.Option("--semester")] = None,
+) -> None:
+    """List planned semester course offerings."""
+    svc = CourseService()
+    with session_scope() as session:
+        rows = svc.list_semester_courses(
+            session, university=university, program=program, semester=semester
+        )
+        if not rows:
+            typer.echo("No semester offerings found.")
+            return
+        for row in rows:
+            kind = "elective" if row.is_elective else "core"
+            typer.echo(
+                f"[{row.university}] {row.program} | Sem {row.semester} | "
+                f"{row.subject.code}: {row.subject.name} ({kind})"
+            )
 
 
 @unit_app.command("create")
@@ -324,6 +397,97 @@ def api_serve(
     """Start the FastAPI management API and Slide Inspector web UI."""
     fastapi_app = create_app(mount_mcp=with_mcp)
     uvicorn.run(fastapi_app, host=host, port=port)
+
+
+@admin_app.command("create")
+def admin_create(
+    email: Annotated[str, typer.Option("--email", help="Admin email")],
+    name: Annotated[str, typer.Option("--name", help="Full name")],
+    password: Annotated[
+        str, typer.Option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
+    ],
+    university: Annotated[str | None, typer.Option("--university")] = None,
+) -> None:
+    """Create an admin account able to manage courses and publish documents."""
+    svc = UserService()
+    with session_scope() as session:
+        user = svc.create_user(
+            session,
+            email=email,
+            password=password,
+            full_name=name,
+            role="admin",
+            university=university,
+        )
+        typer.echo(f"Created admin user {user.email} (id={user.id})")
+
+
+@user_app.command("create")
+def user_create(
+    email: Annotated[str, typer.Option("--email", help="User email")],
+    name: Annotated[str, typer.Option("--name", help="Full name")],
+    password: Annotated[
+        str, typer.Option("--password", prompt=True, hide_input=True)
+    ],
+    role: Annotated[str, typer.Option("--role", help="student|faculty|admin")] = "student",
+    university: Annotated[str | None, typer.Option("--university")] = None,
+    program: Annotated[str | None, typer.Option("--program")] = None,
+    semester: Annotated[int | None, typer.Option("--semester")] = None,
+) -> None:
+    """Create a student, faculty, or admin account."""
+    svc = UserService()
+    with session_scope() as session:
+        user = svc.create_user(
+            session,
+            email=email,
+            password=password,
+            full_name=name,
+            role=role,
+            university=university,
+            program=program,
+            current_semester=semester,
+        )
+        typer.echo(f"Created {user.role} {user.email} (id={user.id})")
+
+
+@user_app.command("enroll")
+def user_enroll(
+    email: Annotated[str, typer.Option("--email", help="Student email")],
+    subject: Annotated[str, typer.Option("--subject", help="Subject code")],
+    university: Annotated[str, typer.Option("--university")] = "Default",
+    status: Annotated[str, typer.Option("--status", help="active|dropped|completed")] = "active",
+) -> None:
+    """Enroll a user into a specific subject."""
+    svc = UserService()
+    with session_scope() as session:
+        enr = svc.enroll_user(
+            session,
+            email=email,
+            subject_code=subject,
+            university=university,
+            status=status,
+        )
+        typer.echo(
+            f"Enrollment updated: user={email} subject={subject.upper()} status={enr.status}"
+        )
+
+
+@user_app.command("list")
+def user_list(
+    role: Annotated[str | None, typer.Option("--role", help="Filter by role")] = None,
+) -> None:
+    """List registered users."""
+    svc = UserService()
+    with session_scope() as session:
+        users = svc.list_users(session, role=role)
+        if not users:
+            typer.echo("No users found.")
+            return
+        for u in users:
+            scope_str = (
+                f"{u.university or '-'} | {u.program or '-'} | Sem {u.current_semester or '-'}"
+            )
+            typer.echo(f"[{u.role}] {u.email} ({u.full_name}) -> {scope_str}")
 
 
 if __name__ == "__main__":
