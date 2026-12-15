@@ -14,10 +14,12 @@ from acadmess.ingestion.pdf_parser import PdfParser
 from acadmess.ingestion.pipeline import IngestionResult, IngestionService
 from acadmess.ingestion.pptx_parser import PptxParser
 from acadmess.ingestion.renderer import LibreOfficeRenderer, RenderError
+from acadmess.ingestion.vision_enricher import EnrichResult, VisionEnricher
 
 __all__ = [
     "ChunkDraft",
     "DocxParser",
+    "EnrichResult",
     "ExtractedAsset",
     "ExtractedDocument",
     "ExtractedPage",
@@ -28,6 +30,7 @@ __all__ = [
     "PdfParser",
     "PptxParser",
     "RenderError",
+    "VisionEnricher",
     "build_context_prefix",
     "build_ingestion_service",
     "chunk_page",

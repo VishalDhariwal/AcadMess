@@ -23,8 +23,15 @@ class Settings(BaseSettings):
 
     embedding_model: str = "BAAI/bge-base-en-v1.5"
     embedding_dim: int = 768
+    embedding_device: str = "auto"
+
+    reranker_enabled: bool = True
+    reranker_model: str = "BAAI/bge-reranker-base"
 
     vision_provider: Literal["noop", "gemini"] = "noop"
+    gemini_api_key: str | None = None
+    gemini_vision_model: str = "gemini-2.5-flash"
+    vision_max_assets_per_doc: int = 50
     libreoffice_mode: Literal["docker", "local"] = "docker"
     libreoffice_service: str = "libreoffice"
 

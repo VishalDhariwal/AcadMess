@@ -11,18 +11,26 @@ from acadmess.config import get_settings
 from acadmess.db.models import Document
 from acadmess.db.session import check_database_extensions, create_db_engine, session_scope
 from acadmess.ingestion.factory import build_ingestion_service
+from acadmess.ingestion.vision_enricher import VisionEnricher
+from acadmess.providers.vision import build_vision_provider
+from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
+from acadmess.storage.local import LocalFilesystemStorage
 
 app = typer.Typer(help="Acadmess: Personal Academic Knowledge Engine CLI")
 db_app = typer.Typer(help="Database diagnostics and utilities")
 subject_app = typer.Typer(help="Manage academic subjects/courses")
 unit_app = typer.Typer(help="Manage ordered lecture units within a subject")
 ingest_app = typer.Typer(help="Ingest and inspect study materials")
+index_app = typer.Typer(help="Compute and backfill vector embeddings")
+search_app = typer.Typer(help="Test course-aware hybrid search")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
 app.add_typer(unit_app, name="unit")
 app.add_typer(ingest_app, name="ingest")
+app.add_typer(index_app, name="index")
+app.add_typer(search_app, name="search")
 
 
 @app.command("info")
@@ -122,12 +130,15 @@ def ingest_file(
     no_render: Annotated[
         bool, typer.Option("--no-render", help="Skip slide/page image rendering")
     ] = False,
+    no_embed: Annotated[
+        bool, typer.Option("--no-embed", help="Skip computing vector embeddings during ingestion")
+    ] = False,
     force: Annotated[
         bool, typer.Option("--force", help="Re-ingest even if file SHA-256 matches")
     ] = False,
 ) -> None:
     """Ingest a PDF, PPTX, or DOCX study file into the knowledge engine."""
-    service = build_ingestion_service()
+    service = build_ingestion_service(with_embeddings=not no_embed)
     with session_scope() as session:
         result = service.ingest_file(
             session,
@@ -138,6 +149,7 @@ def ingest_file(
             doc_order=doc_order,
             title=title,
             render_pages=not no_render,
+            embed=not no_embed,
             force=force,
         )
         status = "SKIPPED (unchanged)" if result.skipped else "INGESTED"
@@ -171,6 +183,82 @@ def ingest_inspect(
                 f"chunks={len(page.chunks)} tables={len(page.tables)} "
                 f"assets={len(page.visual_assets)} image={bool(page.rendered_image_key)}"
             )
+
+
+@ingest_app.command("enrich")
+def ingest_enrich(
+    document_id: Annotated[str, typer.Argument(help="Document UUID")],
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-analyze already enriched assets")
+    ] = False,
+) -> None:
+    """Run Vision LLM enrichment on an already-ingested document."""
+    cfg = get_settings()
+    provider = build_vision_provider(cfg)
+    if not provider.is_active:
+        typer.secho(
+            "Vision enrichment is inactive (ACADMESS_VISION_PROVIDER=noop). "
+            "Set ACADMESS_VISION_PROVIDER=gemini and ACADMESS_GEMINI_API_KEY in .env to enable.",
+            fg=typer.colors.YELLOW,
+        )
+        return
+
+    doc_uuid = uuid.UUID(document_id)
+    enricher = VisionEnricher(provider, max_assets_per_doc=cfg.vision_max_assets_per_doc)
+    storage = LocalFilesystemStorage(cfg.storage_root)
+    with session_scope() as session:
+        res = enricher.enrich_stored_document(session, storage, doc_uuid, force=force)
+        typer.echo(
+            f"Enriched doc {res.document_id}: "
+            f"{res.enriched_assets} existing assets updated, "
+            f"{res.created_slide_assets} slide visuals added."
+        )
+
+
+@index_app.command("backfill")
+def index_backfill(
+    subject: Annotated[
+        str | None, typer.Option("--subject", help="Optional subject code filter")
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-embed rows that already have embeddings")
+    ] = False,
+) -> None:
+    """Compute missing vector embeddings for chunks, tables, and visual assets."""
+    indexer = build_embedding_indexer()
+    with session_scope() as session:
+        stats = indexer.backfill(session, subject_code=subject, force=force)
+        typer.echo(
+            f"Embedded {stats.chunks_embedded} chunks, "
+            f"{stats.tables_embedded} tables, "
+            f"{stats.assets_embedded} visual assets."
+        )
+
+
+@search_app.command("query")
+def search_query(
+    query: Annotated[str, typer.Argument(help="Search query")],
+    subject: Annotated[str | None, typer.Option("--subject", help="Subject code filter")] = None,
+    limit: Annotated[int, typer.Option("--limit", help="Maximum hits to show")] = 5,
+    no_rerank: Annotated[
+        bool, typer.Option("--no-rerank", help="Skip cross-encoder rerank")
+    ] = False,
+) -> None:
+    """Run hybrid search (pgvector + FTS + pg_trgm + RRF) from the CLI."""
+    service = build_retrieval_service(use_reranker=not no_rerank)
+    with session_scope() as session:
+        resp = service.search_materials(session, query, subject_code=subject, limit=limit)
+        typer.echo(f"Status: {resp.status} | Evidence: {resp.evidence_strength}")
+        if resp.guidance:
+            typer.secho(resp.guidance, fg=typer.colors.YELLOW)
+        for idx, hit in enumerate(resp.hits, start=1):
+            c = hit.citation
+            typer.echo(
+                f"{idx}. [{c.subject_code}] {c.document_title} p.{c.page_number} "
+                f"({c.slide_title or '-'}) score={hit.final_score:.4f} "
+                f"visuals={hit.has_visuals}"
+            )
+            typer.echo(f"   {hit.snippet[:160].replace(chr(10), ' ')}")
 
 
 if __name__ == "__main__":

@@ -6,11 +6,17 @@ from acadmess.ingestion.pdf_parser import PdfParser
 from acadmess.ingestion.pipeline import IngestionService
 from acadmess.ingestion.pptx_parser import PptxParser
 from acadmess.ingestion.renderer import LibreOfficeRenderer
-from acadmess.providers.vision import NoOpVisionProvider
+from acadmess.ingestion.vision_enricher import VisionEnricher
+from acadmess.providers.vision import build_vision_provider
+from acadmess.retrieval.factory import build_embedding_indexer
 from acadmess.storage.local import LocalFilesystemStorage
 
 
-def build_ingestion_service(settings: Settings | None = None) -> IngestionService:
+def build_ingestion_service(
+    settings: Settings | None = None,
+    *,
+    with_embeddings: bool = True,
+) -> IngestionService:
     """Construct an IngestionService wired with configured storage and parsers."""
     cfg = settings or get_settings()
     storage = LocalFilesystemStorage(cfg.storage_root)
@@ -18,11 +24,15 @@ def build_ingestion_service(settings: Settings | None = None) -> IngestionServic
     pdf_parser = PdfParser()
     pptx_parser = PptxParser(renderer=renderer)
     docx_parser = DocxParser(pdf_parser=pdf_parser, renderer=renderer)
-    vision = NoOpVisionProvider()
+    vision = build_vision_provider(cfg)
+    enricher = VisionEnricher(vision, max_assets_per_doc=cfg.vision_max_assets_per_doc)
+    indexer = build_embedding_indexer(cfg) if with_embeddings else None
     return IngestionService(
         storage=storage,
         pptx_parser=pptx_parser,
         pdf_parser=pdf_parser,
         docx_parser=docx_parser,
         vision_provider=vision,
+        vision_enricher=enricher,
+        embedding_indexer=indexer,
     )

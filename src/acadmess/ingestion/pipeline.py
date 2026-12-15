@@ -20,7 +20,9 @@ from acadmess.db.models import (
 )
 from acadmess.ingestion.chunker import chunk_page
 from acadmess.ingestion.models import ExtractedDocument
+from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.providers.vision import NoOpVisionProvider, VisionProvider
+from acadmess.retrieval.indexer import EmbeddingIndexer
 from acadmess.services.courses import CourseService
 from acadmess.storage.base import (
     StorageBackend,
@@ -80,6 +82,8 @@ class IngestionService:
         pdf_parser: object,
         docx_parser: object,
         vision_provider: VisionProvider | None = None,
+        vision_enricher: VisionEnricher | None = None,
+        embedding_indexer: EmbeddingIndexer | None = None,
         course_service: CourseService | None = None,
     ) -> None:
         self.storage = storage
@@ -87,6 +91,8 @@ class IngestionService:
         self.pdf_parser = pdf_parser
         self.docx_parser = docx_parser
         self.vision_provider = vision_provider or NoOpVisionProvider()
+        self.vision_enricher = vision_enricher or VisionEnricher(self.vision_provider)
+        self.embedding_indexer = embedding_indexer
         self.course_service = course_service or CourseService()
 
     def ingest_file(
@@ -101,6 +107,7 @@ class IngestionService:
         title: str | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
+        embed: bool = True,
         force: bool = False,
     ) -> IngestionResult:
         if not file_path.is_file():
@@ -203,6 +210,7 @@ class IngestionService:
                 render_pages=render_pages,
                 strict_render=strict_render,
             )
+            self.vision_enricher.enrich_document(extracted)
             doc.source_mime_type = extracted.source_mime_type
             doc.total_pages = len(extracted.pages)
             doc.metadata_json = extracted.metadata_json
@@ -265,27 +273,19 @@ class IngestionService:
                         asset.image_ext,
                     )
                     self.storage.save_bytes(a_key, asset.image_bytes)
-
-                    vision = self.vision_provider.analyze_image(
-                        asset.image_bytes,
-                        mime_type=f"image/{asset.image_ext}",
-                        context_text=ext_page.slide_title or ext_page.raw_text[:400],
-                    )
                     session.add(
                         VisualAsset(
                             page_id=page_row.id,
                             document_id=doc.id,
                             subject_id=subject.id,
                             asset_index=asset.asset_index,
-                            asset_type=vision.asset_type if vision else asset.asset_type,
-                            title=vision.title if vision else asset.title,
-                            description=vision.description if vision else asset.description,
-                            extracted_latex=(
-                                vision.extracted_latex if vision else asset.extracted_latex
-                            ),
+                            asset_type=asset.asset_type,
+                            title=asset.title,
+                            description=asset.description,
+                            extracted_latex=asset.extracted_latex,
                             image_storage_key=a_key,
                             bbox_json=asset.bbox_json,
-                            confidence=vision.confidence if vision else asset.confidence,
+                            confidence=asset.confidence,
                         )
                     )
                     total_assets += 1
@@ -312,6 +312,11 @@ class IngestionService:
                         )
                     )
                     total_chunks += 1
+
+            if embed and self.embedding_indexer is not None:
+                job.stage = "embedding"
+                session.flush()
+                self.embedding_indexer.index_document(session, doc.id, force=True)
 
             doc.ingestion_status = "ready"
             job.status = "completed"
