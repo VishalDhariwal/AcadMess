@@ -10,6 +10,8 @@ from PIL import Image as PILImage
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from acadmess.auth.policy import AccessDeniedError
+from acadmess.auth.scope import AccessScope
 from acadmess.db.models import CourseUnit, Document, Page, VisualAsset
 from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.models import PageContext
@@ -102,22 +104,37 @@ class AcademicToolHandler:
         retrieval_service: RetrievalService,
         context_service: ContextService | None = None,
         course_service: CourseService | None = None,
+        scope_resolver: Callable[[], AccessScope] | None = None,
     ) -> None:
         self.session_provider = session_provider
         self.storage = storage
         self.retrieval_service = retrieval_service
         self.context_service = context_service or ContextService()
         self.course_service = course_service or CourseService()
+        self.scope_resolver = scope_resolver
 
-    def list_subjects(self, *, term: str | None = None) -> dict[str, Any]:
+    def _active_scope(self, scope: AccessScope | None) -> AccessScope:
+        if scope is not None:
+            return scope
+        if self.scope_resolver is not None:
+            return self.scope_resolver()
+        return AccessScope.owner_unrestricted()
+
+    def list_subjects(
+        self, *, term: str | None = None, scope: AccessScope | None = None
+    ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         with self.session_provider() as session:
-            subjects = self.course_service.list_subjects(session, term=term)
+            subjects = self.course_service.list_subjects(
+                session, term=term, scope=active_scope
+            )
+            doc_stmt = select(Document.subject_id, func.count(Document.id)).where(
+                Document.ingestion_status == "ready"
+            )
+            if not active_scope.include_unpublished:
+                doc_stmt = doc_stmt.where(Document.is_published.is_(True))
             doc_counts = dict(
-                session.execute(
-                    select(Document.subject_id, func.count(Document.id))
-                    .where(Document.ingestion_status == "ready")
-                    .group_by(Document.subject_id)
-                ).all()
+                session.execute(doc_stmt.group_by(Document.subject_id)).all()
             )
             unit_counts = dict(
                 session.execute(
@@ -130,6 +147,7 @@ class AcademicToolHandler:
                 "subjects": [
                     {
                         "subject_id": str(s.id),
+                        "university": s.university,
                         "code": s.code,
                         "name": s.name,
                         "term": s.term,
@@ -142,13 +160,17 @@ class AcademicToolHandler:
                 ]
             }
 
-    def get_course_outline(self, *, subject: str) -> dict[str, Any]:
+    def get_course_outline(
+        self, *, subject: str, scope: AccessScope | None = None
+    ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         subj_uuid = _parse_uuid(subject)
         with self.session_provider() as session:
             outline = self.context_service.get_course_outline(
                 session,
                 subject_id=subj_uuid,
                 subject_code=None if subj_uuid else subject,
+                scope=active_scope,
             )
             return outline.model_dump(mode="json")
 
@@ -161,7 +183,9 @@ class AcademicToolHandler:
         doc_type: str | None = None,
         chunk_types: list[str] | None = None,
         limit: int = 8,
+        scope: AccessScope | None = None,
     ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         subj_uuid = _parse_uuid(subject) if subject else None
         clamped_limit = max(1, min(limit, 15))
         with self.session_provider() as session:
@@ -174,6 +198,7 @@ class AcademicToolHandler:
                 doc_type=doc_type,
                 chunk_types=chunk_types,
                 limit=clamped_limit,
+                scope=active_scope,
             )
             return resp.model_dump(mode="json")
 
@@ -184,7 +209,9 @@ class AcademicToolHandler:
         subject: str | None = None,
         asset_types: list[str] | None = None,
         limit: int = 8,
+        scope: AccessScope | None = None,
     ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         subj_uuid = _parse_uuid(subject) if subject else None
         clamped_limit = max(1, min(limit, 15))
         with self.session_provider() as session:
@@ -195,6 +222,7 @@ class AcademicToolHandler:
                 subject_code=None if (subj_uuid or not subject) else subject,
                 asset_types=asset_types,
                 limit=clamped_limit,
+                scope=active_scope,
             )
             return resp.model_dump(mode="json")
 
@@ -204,7 +232,9 @@ class AcademicToolHandler:
         document_id: str,
         page_number: int,
         end_page: int | None = None,
+        scope: AccessScope | None = None,
     ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         doc_uuid = uuid.UUID(document_id)
         with self.session_provider() as session:
             pages = self.context_service.get_slide_content(
@@ -213,17 +243,25 @@ class AcademicToolHandler:
                 start_page=page_number,
                 end_page=end_page,
                 max_pages=8,
+                scope=active_scope,
             )
             return {
                 "document_id": str(doc_uuid),
                 "pages": [_format_page_context(p) for p in pages],
             }
 
-    def get_related_slides(self, *, page_id: str, window: int = 2) -> dict[str, Any]:
+    def get_related_slides(
+        self,
+        *,
+        page_id: str,
+        window: int = 2,
+        scope: AccessScope | None = None,
+    ) -> dict[str, Any]:
+        active_scope = self._active_scope(scope)
         page_uuid = uuid.UUID(page_id)
         with self.session_provider() as session:
             pages = self.context_service.get_related_slides(
-                session, page_id=page_uuid, window=window
+                session, page_id=page_uuid, window=window, scope=active_scope
             )
             return {
                 "anchor_page_id": str(page_uuid),
@@ -236,10 +274,12 @@ class AcademicToolHandler:
         page_id: str | None = None,
         asset_id: str | None = None,
         output_format: Literal["png", "webp"] = "png",
+        scope: AccessScope | None = None,
     ) -> tuple[dict[str, Any], bytes, str]:
         if not page_id and not asset_id:
             raise ValueError("Provide either page_id or asset_id.")
 
+        active_scope = self._active_scope(scope)
         with self.session_provider() as session:
             if asset_id:
                 asset_uuid = uuid.UUID(asset_id)
@@ -250,13 +290,20 @@ class AcademicToolHandler:
                 )
                 if asset is None:
                     raise ValueError(f"VisualAsset {asset_id} not found.")
+                doc = asset.page.document
+                if not active_scope.allows_subject(doc.subject_id):
+                    raise AccessDeniedError("Access denied to visual asset.")
+                if not active_scope.include_unpublished and not getattr(
+                    doc, "is_published", True
+                ):
+                    raise AccessDeniedError("Document is not published.")
                 storage_key = asset.image_storage_key
                 meta = {
                     "kind": "visual_asset",
                     "asset_id": str(asset.id),
                     "page_id": str(asset.page_id),
                     "document_id": str(asset.document_id),
-                    "document_title": asset.page.document.title,
+                    "document_title": doc.title,
                     "page_number": asset.page.page_number,
                     "slide_title": asset.page.slide_title,
                     "asset_type": asset.asset_type,
@@ -273,6 +320,13 @@ class AcademicToolHandler:
                 )
                 if page is None:
                     raise ValueError(f"Page {page_id} not found.")
+                doc = page.document
+                if not active_scope.allows_subject(doc.subject_id):
+                    raise AccessDeniedError("Access denied to slide image.")
+                if not active_scope.include_unpublished and not getattr(
+                    doc, "is_published", True
+                ):
+                    raise AccessDeniedError("Document is not published.")
                 if not page.rendered_image_key:
                     raise ValueError(
                         f"Page {page_id} (page {page.page_number}) has no rendered slide image."
@@ -282,8 +336,8 @@ class AcademicToolHandler:
                     "kind": "slide_page",
                     "page_id": str(page.id),
                     "document_id": str(page.document_id),
-                    "subject_code": page.document.subject.code,
-                    "document_title": page.document.title,
+                    "subject_code": doc.subject.code,
+                    "document_title": doc.title,
                     "page_number": page.page_number,
                     "slide_title": page.slide_title,
                 }

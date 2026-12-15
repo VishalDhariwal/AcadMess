@@ -5,6 +5,8 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from acadmess.auth.policy import AccessDeniedError
+from acadmess.auth.scope import AccessScope
 from acadmess.db.models import CourseUnit, Document, Page, Subject
 from acadmess.retrieval.models import (
     Citation,
@@ -84,6 +86,7 @@ class ContextService:
         *,
         subject_code: str | None = None,
         subject_id: uuid.UUID | None = None,
+        scope: AccessScope | None = None,
     ) -> CourseOutline:
         stmt = select(Subject).options(
             selectinload(Subject.units),
@@ -93,16 +96,29 @@ class ContextService:
             stmt = stmt.where(Subject.id == subject_id)
         elif subject_code is not None:
             stmt = stmt.where(Subject.code == subject_code.strip().upper())
+            if scope is not None and scope.university:
+                stmt = stmt.where(Subject.university == scope.university)
+            if scope is not None and not scope.is_admin:
+                if not scope.allowed_subject_ids:
+                    raise AccessDeniedError("No enrolled subjects accessible.")
+                stmt = stmt.where(Subject.id.in_(scope.allowed_subject_ids))
         else:
             raise ValueError("Provide either subject_code or subject_id.")
 
         subj = session.scalar(stmt)
         if subj is None:
+            if scope is not None and not scope.is_admin:
+                raise AccessDeniedError("Subject not found or not accessible.")
             raise ValueError("Subject not found.")
+        if scope is not None and not scope.allows_subject(subj.id):
+            raise AccessDeniedError("Access denied to subject.")
 
+        include_unpub = scope is None or scope.include_unpublished
         docs_by_unit: dict[uuid.UUID | None, list[OutlineDocument]] = {}
         for doc in sorted(subj.documents, key=lambda d: (d.doc_order, d.title)):
             if doc.ingestion_status != "ready":
+                continue
+            if not include_unpub and not getattr(doc, "is_published", True):
                 continue
             pages = [
                 OutlinePageSummary(
@@ -166,6 +182,7 @@ class ContextService:
         start_page: int,
         end_page: int | None = None,
         max_pages: int = 8,
+        scope: AccessScope | None = None,
     ) -> list[PageContext]:
         if start_page < 1:
             raise ValueError("start_page must be >= 1.")
@@ -182,6 +199,11 @@ class ContextService:
         )
         if doc is None:
             raise ValueError(f"Document {document_id} not found.")
+        if scope is not None:
+            if not scope.allows_subject(doc.subject_id):
+                raise AccessDeniedError("Access denied to document.")
+            if not scope.include_unpublished and not getattr(doc, "is_published", True):
+                raise AccessDeniedError("Document is not published.")
 
         pages = session.scalars(
             select(Page)
@@ -202,6 +224,7 @@ class ContextService:
         *,
         page_id: uuid.UUID,
         window: int = 2,
+        scope: AccessScope | None = None,
     ) -> list[PageContext]:
         target = session.scalar(select(Page).where(Page.id == page_id))
         if target is None:
@@ -216,4 +239,5 @@ class ContextService:
             start_page=start_page,
             end_page=end_page,
             max_pages=clamped_window * 2 + 1,
+            scope=scope,
         )

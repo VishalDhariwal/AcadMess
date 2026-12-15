@@ -3,6 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from acadmess.auth.scope import AccessScope
 from acadmess.db.models import CourseUnit, SemesterCourse, Subject
 
 
@@ -44,13 +45,25 @@ class CourseService:
         return subject
 
     def get_subject_by_code(
-        self, session: Session, code: str, *, university: str | None = None
+        self,
+        session: Session,
+        code: str,
+        *,
+        university: str | None = None,
+        scope: AccessScope | None = None,
     ) -> Subject | None:
         normalized_code = code.strip().upper()
         stmt = select(Subject).where(Subject.code == normalized_code)
         if university is not None:
             stmt = stmt.where(Subject.university == university.strip())
-            return session.scalar(stmt)
+        elif scope is not None and scope.university:
+            stmt = stmt.where(Subject.university == scope.university)
+
+        if scope is not None and not scope.is_admin:
+            if not scope.allowed_subject_ids:
+                return None
+            stmt = stmt.where(Subject.id.in_(scope.allowed_subject_ids))
+
         matches = list(session.scalars(stmt).all())
         if len(matches) > 1:
             raise ValueError(
@@ -64,12 +77,17 @@ class CourseService:
         *,
         term: str | None = None,
         university: str | None = None,
+        scope: AccessScope | None = None,
     ) -> list[Subject]:
         stmt = select(Subject).order_by(Subject.university, Subject.code)
         if term:
             stmt = stmt.where(Subject.term == term)
         if university:
             stmt = stmt.where(Subject.university == university.strip())
+        if scope is not None and not scope.is_admin:
+            if not scope.allowed_subject_ids:
+                return []
+            stmt = stmt.where(Subject.id.in_(scope.allowed_subject_ids))
         return list(session.scalars(stmt).all())
 
     def assign_semester_course(

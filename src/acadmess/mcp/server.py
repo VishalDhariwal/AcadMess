@@ -2,11 +2,13 @@
 
 import base64
 import json
+from collections.abc import Callable
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
+from acadmess.auth.scope import AccessScope
 from acadmess.config import Settings, get_settings
 from acadmess.db.session import session_scope
 from acadmess.mcp.handlers import AcademicToolHandler
@@ -160,6 +162,7 @@ def build_mcp_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     stateless_http: bool = False,
+    scope_resolver: Callable[[], AccessScope] | None = None,
 ) -> FastMCP:
     """Build a ready-to-run FastMCP server wired to Postgres and local storage."""
     cfg = settings or get_settings()
@@ -167,6 +170,7 @@ def build_mcp_server(
         session_provider=session_scope,
         storage=LocalFilesystemStorage(cfg.storage_root),
         retrieval_service=build_retrieval_service(cfg),
+        scope_resolver=scope_resolver,
     )
     return create_mcp_server(
         handler,

@@ -10,6 +10,8 @@ import uvicorn
 from sqlalchemy import select
 
 from acadmess.api.app import create_app
+from acadmess.auth.policy import AccessDeniedError, AccessPolicy
+from acadmess.auth.scope import AccessScope
 from acadmess.config import get_settings
 from acadmess.db.models import Document
 from acadmess.db.session import check_database_extensions, create_db_engine, session_scope
@@ -356,9 +358,39 @@ def mcp_serve(
     stateless_http: Annotated[
         bool, typer.Option("--stateless-http", help="Run Streamable HTTP in stateless mode")
     ] = False,
+    user_email: Annotated[
+        str | None,
+        typer.Option("--user-email", help="Run STDIO scoped to a specific user email"),
+    ] = None,
 ) -> None:
     """Start the Acadmess read-only MCP server."""
-    server = build_mcp_server(host=host, port=port, stateless_http=stateless_http)
+    cfg = get_settings()
+    scope_resolver = None
+    if transport == "stdio":
+        try:
+            AccessPolicy.validate_stdio_access(cfg, user_email=user_email)
+        except AccessDeniedError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+
+        if user_email:
+            target_email = user_email
+
+            def _scoped_stdio_resolver() -> AccessScope:
+                with session_scope() as session:
+                    return AccessPolicy.resolve_scope_for_email(session, target_email)
+
+            scope_resolver = _scoped_stdio_resolver
+        else:
+            scope_resolver = AccessScope.owner_unrestricted
+
+    server = build_mcp_server(
+        cfg,
+        host=host,
+        port=port,
+        stateless_http=stateless_http,
+        scope_resolver=scope_resolver,
+    )
     server.run(transport=transport)
 
 
