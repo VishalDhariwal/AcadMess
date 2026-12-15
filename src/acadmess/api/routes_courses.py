@@ -1,11 +1,14 @@
 """Admin REST endpoints for subjects, semester curriculum offerings, units, and outlines."""
 
-from fastapi import APIRouter, HTTPException, status
+import uuid
+
+from fastapi import APIRouter, HTTPException, Response, status
 
 from acadmess.api.deps import AdminApiDep
 from acadmess.api.schemas import (
     SemesterCourseCreate,
     SemesterCourseOut,
+    SemesterCourseUpdate,
     SubjectCreate,
     SubjectOut,
     UnitCreate,
@@ -135,6 +138,58 @@ def assign_curriculum(
             is_elective=offering.is_elective,
             elective_group=offering.elective_group,
         )
+
+
+@router.patch("/curriculum/{offering_id}", response_model=SemesterCourseOut)
+def update_curriculum(
+    offering_id: uuid.UUID,
+    payload: SemesterCourseUpdate,
+    container: AdminApiDep,
+) -> SemesterCourseOut:
+    with container.session_provider() as session:
+        try:
+            offering = container.course_service.update_semester_course(
+                session,
+                offering_id,
+                is_elective=payload.is_elective,
+                elective_group=payload.elective_group,
+                update_elective_group="elective_group" in payload.model_fields_set,
+                semester=payload.semester,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            code_status = (
+                status.HTTP_404_NOT_FOUND
+                if "not found" in msg.lower()
+                else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=code_status, detail=msg) from exc
+        return SemesterCourseOut(
+            id=offering.id,
+            university=offering.university,
+            program=offering.program,
+            semester=offering.semester,
+            subject_id=offering.subject_id,
+            subject_code=offering.subject.code,
+            subject_name=offering.subject.name,
+            is_elective=offering.is_elective,
+            elective_group=offering.elective_group,
+        )
+
+
+@router.delete("/curriculum/{offering_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_curriculum(
+    offering_id: uuid.UUID,
+    container: AdminApiDep,
+) -> Response:
+    with container.session_provider() as session:
+        try:
+            container.course_service.delete_semester_course(session, offering_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

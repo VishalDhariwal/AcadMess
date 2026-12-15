@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -126,9 +127,13 @@ def require_admin_ui(request: Request, container: ContainerDep) -> ApiContainer:
         _check_admin_request(request, container)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            path = request.url.path
+            target = "/admin/login"
+            if path and path != "/":
+                target = f"/admin/login?next={quote(path, safe='/')}"
             raise HTTPException(
                 status_code=status.HTTP_303_SEE_OTHER,
-                headers={"Location": "/admin/login"},
+                headers={"Location": target},
             ) from exc
         raise
     return container

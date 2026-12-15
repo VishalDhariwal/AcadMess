@@ -82,6 +82,7 @@ class Document(TimestampMixin, Base):
     __table_args__ = (
         Index("ix_documents_subject_sha", "subject_id", "file_sha256"),
         Index("ix_documents_subject_order", "subject_id", "doc_order"),
+        Index("ix_documents_version_group", "version_group_id", "version_number"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -90,6 +91,13 @@ class Document(TimestampMixin, Base):
     )
     unit_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("course_units.id", ondelete="SET NULL")
+    )
+    version_group_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    version_number: Mapped[int] = mapped_column(
+        Integer, default=1, server_default=text("1"), nullable=False
+    )
+    previous_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL")
     )
     doc_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     title: Mapped[str] = mapped_column(String(512), nullable=False)

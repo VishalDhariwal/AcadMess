@@ -35,6 +35,12 @@ class SemesterCourseCreate(BaseModel):
     elective_group: str | None = None
 
 
+class SemesterCourseUpdate(BaseModel):
+    is_elective: bool | None = None
+    elective_group: str | None = None
+    semester: int | None = Field(None, ge=1, le=8)
+
+
 class SemesterCourseOut(BaseModel):
     id: uuid.UUID
     university: str
@@ -79,6 +85,9 @@ class DocumentOut(BaseModel):
     total_pages: int
     ingestion_status: str
     is_published: bool = True
+    version_group_id: uuid.UUID | None = None
+    version_number: int = 1
+    previous_version_id: uuid.UUID | None = None
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
 

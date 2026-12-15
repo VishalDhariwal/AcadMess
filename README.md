@@ -73,11 +73,24 @@ uv sync --extra dev
 ```
 *(By default, Docker Postgres binds to host port **`5433`** to avoid conflicting with any local PostgreSQL instance on `5432`.)*
 
-### 3. Start PostgreSQL (`pgvector` + `pg_trgm`) and Headless LibreOffice
+### 3. Start the Stack (One Command via `bootstrap.sh`)
+Make sure `ngrok config add-authtoken <TOKEN>` has been run once (or set `NGROK_AUTHTOKEN` in `.env`), then run:
 ```bash
-docker compose up -d --build
-uv run alembic upgrade head
-uv run acadmess db check
+./bootstrap.sh up
+```
+What `./bootstrap.sh` handles automatically:
+- Starts `postgres` (`pgvector` + `pg_trgm`) and `libreoffice` in Docker, plus `ngrok` in Docker (`--profile tunnel`).
+- Reads the live `https://...` tunnel URL, writes `ACADMESS_PUBLIC_BASE_URL` into `.env`, applies Alembic migrations, starts `acadmess` natively on macOS **MPS GPU** (default, fastest on Apple Silicon), and runs `verify_oauth_live.py` when `ACADMESS_ORG_MODE=true`.
+
+Useful `./bootstrap.sh` commands:
+```bash
+./bootstrap.sh up --no-tunnel       # Localhost only (no ngrok container)
+./bootstrap.sh up --docker --build  # Run Acadmess API inside Docker too (CPU/Linux deployment)
+./bootstrap.sh status               # Check containers, local PID, and live MCP URL
+./bootstrap.sh logs [app|postgres|libreoffice|ngrok]
+./bootstrap.sh verify               # Run live OAuth 2.1 + DCR smoke check
+./bootstrap.sh restart              # Stop and restart everything
+./bootstrap.sh down                 # Stop local server and all Docker containers
 ```
 
 ### 4. Ingest Study Materials (`.pdf`, `.pptx`, `.docx`)

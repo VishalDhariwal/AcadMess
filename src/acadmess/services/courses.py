@@ -156,6 +156,41 @@ class CourseService:
             stmt = stmt.where(SemesterCourse.semester == semester)
         return list(session.scalars(stmt).all())
 
+    def update_semester_course(
+        self,
+        session: Session,
+        offering_id,
+        *,
+        is_elective: bool | None = None,
+        elective_group: str | None = None,
+        update_elective_group: bool = False,
+        semester: int | None = None,
+    ) -> SemesterCourse:
+        offering = session.scalar(
+            select(SemesterCourse).where(SemesterCourse.id == offering_id)
+        )
+        if offering is None:
+            raise ValueError(f"Curriculum offering {offering_id} not found.")
+        if semester is not None:
+            if not (1 <= semester <= 8):
+                raise ValueError("semester must be between 1 and 8.")
+            offering.semester = semester
+        if is_elective is not None:
+            offering.is_elective = is_elective
+        if update_elective_group:
+            offering.elective_group = elective_group
+        session.flush()
+        return offering
+
+    def delete_semester_course(self, session: Session, offering_id) -> None:
+        offering = session.scalar(
+            select(SemesterCourse).where(SemesterCourse.id == offering_id)
+        )
+        if offering is None:
+            raise ValueError(f"Curriculum offering {offering_id} not found.")
+        session.delete(offering)
+        session.flush()
+
     def create_unit(
         self,
         session: Session,

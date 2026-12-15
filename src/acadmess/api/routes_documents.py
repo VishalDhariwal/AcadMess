@@ -31,9 +31,41 @@ def _doc_to_out(doc: Document) -> DocumentOut:
         total_pages=doc.total_pages,
         ingestion_status=doc.ingestion_status,
         is_published=getattr(doc, "is_published", True),
+        version_group_id=getattr(doc, "version_group_id", None) or doc.id,
+        version_number=getattr(doc, "version_number", None) or 1,
+        previous_version_id=getattr(doc, "previous_version_id", None),
         metadata_json=doc.metadata_json,
         created_at=doc.created_at,
     )
+
+
+def _set_document_published(session, doc: Document, is_published: bool) -> None:
+    """Publish one version while keeping older versions in the same group unpublished."""
+    if is_published:
+        group_id = getattr(doc, "version_group_id", None)
+        if group_id is not None:
+            others = session.scalars(
+                select(Document).where(
+                    Document.version_group_id == group_id,
+                    Document.id != doc.id,
+                )
+            ).all()
+            for other in others:
+                other.is_published = False
+        doc.is_published = True
+    else:
+        doc.is_published = False
+
+
+def _read_validated_upload(file: UploadFile) -> tuple[str, bytes]:
+    filename = Path(file.filename or "upload").name
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported file extension {ext!r}. Allowed: .pdf, .pptx, or .docx.",
+        )
+    return filename, file.file.read()
 
 
 def _media_type_for_key(key: str) -> str:
@@ -79,6 +111,7 @@ def upload_document(
     doc_order: Annotated[int, Form()] = 0,
     title: Annotated[str | None, Form()] = None,
     is_published: Annotated[bool, Form()] = True,
+    parent_document_id: Annotated[uuid.UUID | None, Form()] = None,
     render_pages: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
@@ -109,6 +142,7 @@ def upload_document(
                     doc_order=doc_order,
                     title=title,
                     is_published=is_published,
+                    parent_document_id=parent_document_id,
                     render_pages=render_pages,
                     embed=embed,
                     force=force,
@@ -117,6 +151,79 @@ def upload_document(
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
                 ) from exc
+
+
+@router.post(
+    "/documents/{document_id}/versions",
+    response_model=IngestionResult,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_document_version(
+    document_id: uuid.UUID,
+    container: AdminApiDep,
+    file: Annotated[UploadFile, File(...)],
+    title: Annotated[str | None, Form()] = None,
+    render_pages: Annotated[bool, Form()] = True,
+    embed: Annotated[bool, Form()] = True,
+    force: Annotated[bool, Form()] = False,
+) -> IngestionResult:
+    """Upload a new Draft version of an existing document without touching the live version."""
+    filename, payload = _read_validated_upload(file)
+    service = container.get_ingestion_service(with_embeddings=embed)
+
+    with tempfile.TemporaryDirectory(prefix="acadmess_version_") as tmp_dir:
+        staged = Path(tmp_dir) / filename
+        staged.write_bytes(payload)
+        with container.session_provider() as session:
+            parent_doc = session.scalar(select(Document).where(Document.id == document_id))
+            if parent_doc is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Document {document_id} not found.",
+                )
+            try:
+                return service.ingest_file(
+                    session,
+                    staged,
+                    subject_code=parent_doc.subject.code,
+                    university=parent_doc.subject.university,
+                    doc_type=parent_doc.doc_type,
+                    doc_order=parent_doc.doc_order,
+                    title=title or parent_doc.title,
+                    is_published=False,
+                    parent_document_id=document_id,
+                    render_pages=render_pages,
+                    embed=embed,
+                    force=force,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+
+
+@router.get("/documents/{document_id}/versions", response_model=list[DocumentOut])
+def list_document_versions(
+    document_id: uuid.UUID,
+    container: AdminApiDep,
+) -> list[DocumentOut]:
+    """List all versions in the same version group (newest first)."""
+    with container.session_provider() as session:
+        doc = session.scalar(select(Document).where(Document.id == document_id))
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document {document_id} not found.",
+            )
+        group_id = getattr(doc, "version_group_id", None)
+        if group_id is None:
+            return [_doc_to_out(doc)]
+        versions = session.scalars(
+            select(Document)
+            .where(Document.version_group_id == group_id)
+            .order_by(Document.version_number.desc(), Document.created_at.desc())
+        ).all()
+        return [_doc_to_out(v) for v in versions]
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut)
@@ -154,7 +261,7 @@ def update_document(
         if payload.title is not None:
             doc.title = payload.title.strip()
         if payload.is_published is not None:
-            doc.is_published = payload.is_published
+            _set_document_published(session, doc, payload.is_published)
         session.flush()
         return _doc_to_out(doc)
 
@@ -185,6 +292,11 @@ def delete_document(
                 if asset.image_storage_key:
                     keys_to_delete.append(asset.image_storage_key)
 
+        children = session.scalars(
+            select(Document).where(Document.previous_version_id == doc.id)
+        ).all()
+        for child in children:
+            child.previous_version_id = doc.previous_version_id
         session.delete(doc)
         session.flush()
 

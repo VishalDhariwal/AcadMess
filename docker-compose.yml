@@ -26,5 +26,40 @@ services:
     volumes:
       - ./data/render_tmp:/work
 
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: acadmess-ngrok
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    command: ["http", "${ACADMESS_NGROK_TARGET:-host.docker.internal:8080}", "--host-header=localhost:8080"]
+    ports:
+      - "127.0.0.1:4040:4040"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  acadmess:
+    build:
+      context: .
+    container_name: acadmess-app
+    profiles: ["app"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ACADMESS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-acadmess}@postgres:5432/${POSTGRES_DB:-acadmess}
+      ACADMESS_LIBREOFFICE_MODE: local
+      ACADMESS_EMBEDDING_DEVICE: auto
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/app/data
+      - acadmess_hf_cache:/root/.cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   acadmess_pgdata:
+  acadmess_hf_cache:
