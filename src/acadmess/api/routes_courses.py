@@ -1,9 +1,16 @@
-"""REST endpoints for subjects, course units, and outlines."""
+"""Admin REST endpoints for subjects, semester curriculum offerings, units, and outlines."""
 
 from fastapi import APIRouter, HTTPException, status
 
-from acadmess.api.deps import ContainerDep
-from acadmess.api.schemas import SubjectCreate, SubjectOut, UnitCreate, UnitOut
+from acadmess.api.deps import AdminApiDep
+from acadmess.api.schemas import (
+    SemesterCourseCreate,
+    SemesterCourseOut,
+    SubjectCreate,
+    SubjectOut,
+    UnitCreate,
+    UnitOut,
+)
 from acadmess.retrieval.models import CourseOutline
 
 router = APIRouter(prefix="/api", tags=["courses"])
@@ -11,14 +18,18 @@ router = APIRouter(prefix="/api", tags=["courses"])
 
 @router.get("/subjects", response_model=list[SubjectOut])
 def list_subjects(
-    container: ContainerDep,
+    container: AdminApiDep,
     term: str | None = None,
+    university: str | None = None,
 ) -> list[SubjectOut]:
     with container.session_provider() as session:
-        subjects = container.course_service.list_subjects(session, term=term)
+        subjects = container.course_service.list_subjects(
+            session, term=term, university=university
+        )
         return [
             SubjectOut(
                 id=s.id,
+                university=s.university or "Default",
                 code=s.code,
                 name=s.name,
                 term=s.term,
@@ -32,7 +43,7 @@ def list_subjects(
 @router.post("/subjects", response_model=SubjectOut, status_code=status.HTTP_201_CREATED)
 def create_subject(
     payload: SubjectCreate,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> SubjectOut:
     with container.session_provider() as session:
         try:
@@ -40,6 +51,7 @@ def create_subject(
                 session,
                 code=payload.code,
                 name=payload.name,
+                university=payload.university,
                 term=payload.term,
                 description=payload.description,
                 aliases=payload.aliases,
@@ -48,11 +60,80 @@ def create_subject(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         return SubjectOut(
             id=subj.id,
+            university=subj.university or "Default",
             code=subj.code,
             name=subj.name,
             term=subj.term,
             description=subj.description,
             aliases=subj.aliases,
+        )
+
+
+@router.get("/curriculum", response_model=list[SemesterCourseOut])
+def list_curriculum(
+    container: AdminApiDep,
+    university: str | None = None,
+    program: str | None = None,
+    semester: int | None = None,
+) -> list[SemesterCourseOut]:
+    with container.session_provider() as session:
+        rows = container.course_service.list_semester_courses(
+            session, university=university, program=program, semester=semester
+        )
+        return [
+            SemesterCourseOut(
+                id=row.id,
+                university=row.university,
+                program=row.program,
+                semester=row.semester,
+                subject_id=row.subject_id,
+                subject_code=row.subject.code,
+                subject_name=row.subject.name,
+                is_elective=row.is_elective,
+                elective_group=row.elective_group,
+            )
+            for row in rows
+        ]
+
+
+@router.post(
+    "/curriculum",
+    response_model=SemesterCourseOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def assign_curriculum(
+    payload: SemesterCourseCreate,
+    container: AdminApiDep,
+) -> SemesterCourseOut:
+    with container.session_provider() as session:
+        try:
+            offering = container.course_service.assign_semester_course(
+                session,
+                university=payload.university,
+                program=payload.program,
+                semester=payload.semester,
+                subject_code=payload.subject_code,
+                is_elective=payload.is_elective,
+                elective_group=payload.elective_group,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            code_status = (
+                status.HTTP_404_NOT_FOUND
+                if "not found" in msg.lower()
+                else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=code_status, detail=msg) from exc
+        return SemesterCourseOut(
+            id=offering.id,
+            university=offering.university,
+            program=offering.program,
+            semester=offering.semester,
+            subject_id=offering.subject_id,
+            subject_code=offering.subject.code,
+            subject_name=offering.subject.name,
+            is_elective=offering.is_elective,
+            elective_group=offering.elective_group,
         )
 
 
@@ -64,7 +145,8 @@ def create_subject(
 def create_unit(
     code: str,
     payload: UnitCreate,
-    container: ContainerDep,
+    container: AdminApiDep,
+    university: str | None = None,
 ) -> UnitOut:
     with container.session_provider() as session:
         try:
@@ -74,6 +156,7 @@ def create_unit(
                 unit_order=payload.unit_order,
                 title=payload.title,
                 summary=payload.summary,
+                university=university,
             )
         except ValueError as exc:
             msg = str(exc)
@@ -95,7 +178,7 @@ def create_unit(
 @router.get("/subjects/{code}/outline", response_model=CourseOutline)
 def get_course_outline(
     code: str,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> CourseOutline:
     with container.session_provider() as session:
         try:

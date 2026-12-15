@@ -101,10 +101,12 @@ class IngestionService:
         file_path: Path,
         *,
         subject_code: str,
+        university: str | None = None,
         unit_order: int | None = None,
         doc_type: str = "slides",
         doc_order: int = 0,
         title: str | None = None,
+        is_published: bool = True,
         render_pages: bool = True,
         strict_render: bool = False,
         embed: bool = True,
@@ -117,7 +119,9 @@ class IngestionService:
         if ext not in {".pdf", ".pptx", ".docx"}:
             raise ValueError(f"Unsupported file extension {ext!r}; expected .pdf, .pptx, or .docx.")
 
-        subject = self.course_service.get_subject_by_code(session, subject_code)
+        subject = self.course_service.get_subject_by_code(
+            session, subject_code, university=university
+        )
         if subject is None:
             raise ValueError(
                 f"Subject {subject_code!r} not found. "
@@ -178,6 +182,7 @@ class IngestionService:
                 source_storage_key=src_key,
                 ingestion_status="processing",
                 ingestion_version=self.INGESTION_VERSION,
+                is_published=is_published,
             )
             session.add(doc)
             session.flush()
@@ -190,6 +195,7 @@ class IngestionService:
             doc.source_storage_key = src_key
             doc.ingestion_status = "processing"
             doc.ingestion_version = self.INGESTION_VERSION
+            doc.is_published = is_published
             doc.pages.clear()
             session.flush()
 

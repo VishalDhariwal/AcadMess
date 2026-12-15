@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from acadmess.api.deps import ContainerDep
+from acadmess.api.deps import AdminApiDep
 from acadmess.api.schemas import AssetOut, AssetUpdate, DocumentOut, DocumentUpdate
 from acadmess.db.models import Document, Page, Subject, VisualAsset
 from acadmess.ingestion.pipeline import IngestionResult
@@ -30,6 +30,7 @@ def _doc_to_out(doc: Document) -> DocumentOut:
         source_filename=doc.source_filename,
         total_pages=doc.total_pages,
         ingestion_status=doc.ingestion_status,
+        is_published=getattr(doc, "is_published", True),
         metadata_json=doc.metadata_json,
         created_at=doc.created_at,
     )
@@ -46,7 +47,7 @@ def _media_type_for_key(key: str) -> str:
 
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(
-    container: ContainerDep,
+    container: AdminApiDep,
     subject_code: str | None = None,
 ) -> list[DocumentOut]:
     with container.session_provider() as session:
@@ -69,13 +70,15 @@ def list_documents(
     status_code=status.HTTP_201_CREATED,
 )
 def upload_document(
-    container: ContainerDep,
+    container: AdminApiDep,
     file: Annotated[UploadFile, File(...)],
     subject_code: Annotated[str, Form(...)],
+    university: Annotated[str | None, Form()] = None,
     unit_order: Annotated[int | None, Form()] = None,
     doc_type: Annotated[str, Form()] = "slides",
     doc_order: Annotated[int, Form()] = 0,
     title: Annotated[str | None, Form()] = None,
+    is_published: Annotated[bool, Form()] = True,
     render_pages: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
@@ -100,10 +103,12 @@ def upload_document(
                     session,
                     staged,
                     subject_code=subject_code,
+                    university=university,
                     unit_order=unit_order,
                     doc_type=doc_type,
                     doc_order=doc_order,
                     title=title,
+                    is_published=is_published,
                     render_pages=render_pages,
                     embed=embed,
                     force=force,
@@ -117,7 +122,7 @@ def upload_document(
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> DocumentOut:
     with container.session_provider() as session:
         doc = session.scalar(select(Document).where(Document.id == document_id))
@@ -133,7 +138,7 @@ def get_document(
 def update_document(
     document_id: uuid.UUID,
     payload: DocumentUpdate,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> DocumentOut:
     with container.session_provider() as session:
         doc = session.scalar(select(Document).where(Document.id == document_id))
@@ -148,6 +153,8 @@ def update_document(
             doc.doc_order = payload.doc_order
         if payload.title is not None:
             doc.title = payload.title.strip()
+        if payload.is_published is not None:
+            doc.is_published = payload.is_published
         session.flush()
         return _doc_to_out(doc)
 
@@ -155,7 +162,7 @@ def update_document(
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(
     document_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> Response:
     storage = container.get_storage()
     with container.session_provider() as session:
@@ -192,7 +199,7 @@ def delete_document(
 @router.post("/documents/{document_id}/reprocess", response_model=IngestionResult)
 def reprocess_document(
     document_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminApiDep,
     render_pages: bool = True,
     embed: bool = True,
 ) -> IngestionResult:
@@ -238,7 +245,7 @@ def reprocess_document(
 @router.get("/pages/{page_id}/image")
 def get_page_image(
     page_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> Response:
     storage = container.get_storage()
     with container.session_provider() as session:
@@ -256,7 +263,7 @@ def get_page_image(
 @router.get("/assets/{asset_id}/image")
 def get_asset_image(
     asset_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> Response:
     storage = container.get_storage()
     with container.session_provider() as session:
@@ -275,7 +282,7 @@ def get_asset_image(
 def update_asset(
     asset_id: uuid.UUID,
     payload: AssetUpdate,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> AssetOut:
     with container.session_provider() as session:
         asset = session.scalar(select(VisualAsset).where(VisualAsset.id == asset_id))
@@ -322,7 +329,7 @@ def update_asset(
 @router.get("/subjects/{code}/documents", response_model=list[DocumentOut])
 def list_subject_documents(
     code: str,
-    container: ContainerDep,
+    container: AdminApiDep,
 ) -> list[DocumentOut]:
     with container.session_provider() as session:
         subj = session.scalar(

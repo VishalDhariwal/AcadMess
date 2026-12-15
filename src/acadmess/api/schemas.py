@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 class SubjectCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=255)
+    university: str = Field("Default", min_length=1, max_length=128)
     term: str | None = None
     description: str | None = None
     aliases: list[str] = Field(default_factory=list)
@@ -17,11 +18,33 @@ class SubjectCreate(BaseModel):
 
 class SubjectOut(BaseModel):
     id: uuid.UUID
+    university: str = "Default"
     code: str
     name: str
     term: str | None = None
     description: str | None = None
     aliases: list[str] = Field(default_factory=list)
+
+
+class SemesterCourseCreate(BaseModel):
+    university: str = Field("Default", min_length=1, max_length=128)
+    program: str = Field(..., min_length=1, max_length=128)
+    semester: int = Field(..., ge=1, le=8)
+    subject_code: str = Field(..., min_length=1, max_length=64)
+    is_elective: bool = False
+    elective_group: str | None = None
+
+
+class SemesterCourseOut(BaseModel):
+    id: uuid.UUID
+    university: str
+    program: str
+    semester: int
+    subject_id: uuid.UUID
+    subject_code: str
+    subject_name: str
+    is_elective: bool
+    elective_group: str | None = None
 
 
 class UnitCreate(BaseModel):
@@ -42,6 +65,7 @@ class DocumentUpdate(BaseModel):
     unit_id: uuid.UUID | None = None
     doc_order: int | None = None
     title: str | None = None
+    is_published: bool | None = None
 
 
 class DocumentOut(BaseModel):
@@ -54,6 +78,7 @@ class DocumentOut(BaseModel):
     source_filename: str
     total_pages: int
     ingestion_status: str
+    is_published: bool = True
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
 

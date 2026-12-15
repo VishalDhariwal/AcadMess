@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from acadmess.api.auth import BearerAuthMiddleware
 from acadmess.api.deps import ApiContainer
 from acadmess.api.inspector_ui import router as ui_router
+from acadmess.api.routes_auth import router as auth_router
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
 from acadmess.mcp.handlers import AcademicToolHandler
@@ -42,6 +43,7 @@ def create_app(
         app = FastAPI(title="Acadmess API", version="0.1.0")
 
     app.state.container = active_container
+    app.include_router(auth_router)
     app.include_router(courses_router)
     app.include_router(documents_router)
     app.include_router(ui_router)

@@ -8,8 +8,8 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from acadmess.api.deps import ContainerDep
-from acadmess.db.models import Document, Page
+from acadmess.api.deps import AdminUiDep
+from acadmess.db.models import Document, Page, SemesterCourse
 
 router = APIRouter(tags=["inspector-ui"])
 
@@ -34,10 +34,10 @@ label { display: block; font-size: 0.85rem; font-weight: 600;
   margin: 8px 0 4px; color: var(--muted); }
 input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--border);
   border-radius: 6px; font: inherit; background: #fff; }
+input[type="checkbox"] { width: auto; margin-right: 6px; }
 button { margin-top: 10px; padding: 8px 14px; border: 0; border-radius: 6px;
   background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
 button.secondary { background: #475569; }
-button.danger { background: #dc2626; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem;
   background: var(--badge); color: var(--text); margin-right: 6px; }
 .slide-split { display: grid; grid-template-columns: 1.05fr 1fr; gap: 20px; align-items: start; }
@@ -58,7 +58,10 @@ def _esc(val: object) -> str:
     return html.escape("" if val is None else str(val))
 
 
-def _layout(title: str, body: str) -> HTMLResponse:
+def _layout(title: str, body: str, *, show_logout: bool = False) -> HTMLResponse:
+    logout_link = (
+        ' &middot; <a href="/admin/logout">Logout</a>' if show_logout else ""
+    )
     page = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -69,8 +72,8 @@ def _layout(title: str, body: str) -> HTMLResponse:
 </head>
 <body>
   <header>
-    <div><a href="/">Acadmess</a> &middot; Personal Academic Knowledge Engine</div>
-    <div><a href="/docs">REST API Docs</a></div>
+    <div><a href="/">Acadmess</a> &middot; Personal &amp; Academic Knowledge Engine</div>
+    <div><a href="/docs">REST API Docs</a>{logout_link}</div>
   </header>
   <main>{body}</main>
 </body>
@@ -79,9 +82,20 @@ def _layout(title: str, body: str) -> HTMLResponse:
 
 
 @router.get("/", response_class=HTMLResponse)
-def library_dashboard(container: ContainerDep) -> HTMLResponse:
+def library_dashboard(container: AdminUiDep) -> HTMLResponse:
     with container.session_provider() as session:
         subjects = container.course_service.list_subjects(session)
+        offerings = list(
+            session.scalars(
+                select(SemesterCourse)
+                .options(selectinload(SemesterCourse.subject))
+                .order_by(
+                    SemesterCourse.university,
+                    SemesterCourse.program,
+                    SemesterCourse.semester,
+                )
+            ).all()
+        )
         docs = session.scalars(
             select(Document)
             .options(selectinload(Document.subject), selectinload(Document.unit))
@@ -89,27 +103,43 @@ def library_dashboard(container: ContainerDep) -> HTMLResponse:
         ).all()
 
         subj_options = "".join(
-            f'<option value="{_esc(s.code)}">{_esc(s.code)} — {_esc(s.name)}</option>'
+            f'<option value="{_esc(s.code)}" data-uni="{_esc(s.university)}">'
+            f"[{_esc(s.university)}] {_esc(s.code)} — {_esc(s.name)}</option>"
             for s in subjects
         )
         subj_cards = "".join(
-            f"<li><strong>{_esc(s.code)}</strong>: {_esc(s.name)}"
+            f"<li><strong>[{_esc(s.university)}] {_esc(s.code)}</strong>: {_esc(s.name)}"
             + (f" ({_esc(s.term)})" if s.term else "")
             + "</li>"
             for s in subjects
         ) or "<li>No subjects registered yet.</li>"
 
+        offering_rows = "".join(
+            f"<tr>"
+            f"<td>{_esc(o.university)}</td>"
+            f"<td>{_esc(o.program)}</td>"
+            f"<td>Sem {o.semester}</td>"
+            f"<td><strong>{_esc(o.subject.code)}</strong> — {_esc(o.subject.name)}</td>"
+            f"<td>{'Elective' if o.is_elective else 'Core'}"
+            + (f" ({_esc(o.elective_group)})" if o.elective_group else "")
+            + "</td></tr>"
+            for o in offerings
+        ) or "<tr><td colspan='5'>No semester offerings assigned yet.</td></tr>"
+
         doc_rows = ""
         for doc in docs:
             unit_label = f"Unit {doc.unit.unit_order}: {doc.unit.title}" if doc.unit else "—"
+            pub_label = "Published" if getattr(doc, "is_published", True) else "Draft"
             doc_rows += (
                 f"<tr>"
-                f"<td><strong>{_esc(doc.subject.code)}</strong></td>"
+                f"<td><strong>[{_esc(doc.subject.university)}] "
+                f"{_esc(doc.subject.code)}</strong></td>"
                 f"<td><a href='/ui/documents/{doc.id}'>{_esc(doc.title)}</a></td>"
                 f"<td>{_esc(unit_label)}</td>"
                 f"<td>{_esc(doc.doc_type)}</td>"
                 f"<td>{doc.total_pages}</td>"
-                f"<td><span class='badge'>{_esc(doc.ingestion_status)}</span></td>"
+                f"<td><span class='badge'>{_esc(doc.ingestion_status)}</span>"
+                f"<span class='badge'>{pub_label}</span></td>"
                 f"</tr>"
             )
 
@@ -121,10 +151,12 @@ def library_dashboard(container: ContainerDep) -> HTMLResponse:
   <div class="card">
     <h2>Create Subject</h2>
     <form id="subject-form">
+      <label>University</label>
+      <input name="university" value="Default" required />
       <label>Subject Code</label>
-      <input name="code" placeholder="CS401" required />
+      <input name="code" placeholder="CSET245" required />
       <label>Course Name</label>
-      <input name="name" placeholder="Natural Language Processing" required />
+      <input name="name" placeholder="Image Segmentation" required />
       <label>Term (optional)</label>
       <input name="term" placeholder="Fall 2026" />
       <button type="submit">Add Subject</button>
@@ -138,7 +170,7 @@ def library_dashboard(container: ContainerDep) -> HTMLResponse:
     <h2>Upload Course Material (.pdf, .pptx, .docx)</h2>
     <form id="upload-form">
       <label>Subject</label>
-      <select name="subject_code" required>{subj_options}</select>
+      <select name="subject_code" id="upload-subject-select" required>{subj_options}</select>
       <label>File</label>
       <input type="file" name="file" accept=".pdf,.pptx,.docx" required />
       <label>Document Type</label>
@@ -151,10 +183,46 @@ def library_dashboard(container: ContainerDep) -> HTMLResponse:
       </select>
       <label>Document Order</label>
       <input type="number" name="doc_order" value="1" min="0" />
+      <label style="display:flex;align-items:center;margin-top:10px;">
+        <input type="checkbox" name="is_published" value="true" checked />
+        Publish immediately to enrolled students
+      </label>
       <button type="submit">Upload &amp; Ingest</button>
       <span id="upload-status" class="status-msg"></span>
     </form>
   </div>
+</div>
+
+<div class="card">
+  <h2>Semester Curriculum &amp; Elective Planner</h2>
+  <form id="curriculum-form" class="grid-2">
+    <div>
+      <label>University</label>
+      <input name="university" value="Default" required />
+      <label>Program / Degree</label>
+      <input name="program" placeholder="B.Tech CSE" required />
+      <label>Semester (1-8)</label>
+      <input type="number" name="semester" min="1" max="8" value="5" required />
+    </div>
+    <div>
+      <label>Subject</label>
+      <select name="subject_code" required>{subj_options}</select>
+      <label>Elective Group (optional)</label>
+      <input name="elective_group" placeholder="AI Track" />
+      <label style="display:flex;align-items:center;margin-top:10px;">
+        <input type="checkbox" name="is_elective" value="true" />
+        Mark as Elective Course
+      </label>
+      <button type="submit">Assign to Semester</button>
+      <span id="curriculum-status" class="status-msg"></span>
+    </div>
+  </form>
+  <table class="doc-list" style="margin-top:14px;">
+    <thead>
+      <tr><th>University</th><th>Program</th><th>Semester</th><th>Subject</th><th>Type</th></tr>
+    </thead>
+    <tbody>{offering_rows}</tbody>
+  </table>
 </div>
 
 <div class="card">
@@ -175,11 +243,33 @@ document.getElementById('subject-form').addEventListener('submit', async (e) => 
     method: 'POST',
     headers: {{'Content-Type': 'application/json'}},
     body: JSON.stringify({{
-      code: fd.get('code'), name: fd.get('name'), term: fd.get('term') || null
+      university: fd.get('university'),
+      code: fd.get('code'),
+      name: fd.get('name'),
+      term: fd.get('term') || null
     }})
   }});
   if (res.ok) {{ location.reload(); }}
   else {{ document.getElementById('subject-status').textContent = await res.text(); }}
+}});
+
+document.getElementById('curriculum-form').addEventListener('submit', async (e) => {{
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const res = await fetch('/api/curriculum', {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{
+      university: fd.get('university'),
+      program: fd.get('program'),
+      semester: Number(fd.get('semester')),
+      subject_code: fd.get('subject_code'),
+      is_elective: fd.get('is_elective') === 'true',
+      elective_group: fd.get('elective_group') || null
+    }})
+  }});
+  if (res.ok) {{ location.reload(); }}
+  else {{ document.getElementById('curriculum-status').textContent = await res.text(); }}
 }});
 
 document.getElementById('upload-form').addEventListener('submit', async (e) => {{
@@ -187,6 +277,11 @@ document.getElementById('upload-form').addEventListener('submit', async (e) => {
   const statusEl = document.getElementById('upload-status');
   statusEl.textContent = 'Ingesting...';
   const fd = new FormData(e.target);
+  if (!fd.has('is_published')) {{ fd.set('is_published', 'false'); }}
+  const sel = document.getElementById('upload-subject-select');
+  if (sel.selectedOptions.length && sel.selectedOptions[0].dataset.uni) {{
+    fd.set('university', sel.selectedOptions[0].dataset.uni);
+  }}
   const res = await fetch('/api/documents/upload', {{ method: 'POST', body: fd }});
   if (res.ok) {{
     const data = await res.json();
@@ -197,13 +292,13 @@ document.getElementById('upload-form').addEventListener('submit', async (e) => {
 }});
 </script>
 """
-    return _layout("Library", body)
+    return _layout("Library", body, show_logout=container.settings.org_mode)
 
 
 @router.get("/ui/documents/{document_id}", response_class=HTMLResponse)
 def slide_inspector(
     document_id: uuid.UUID,
-    container: ContainerDep,
+    container: AdminUiDep,
 ) -> HTMLResponse:
     with container.session_provider() as session:
         doc = session.scalar(
@@ -220,6 +315,10 @@ def slide_inspector(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Document {document_id} not found.",
             )
+
+        is_pub = getattr(doc, "is_published", True)
+        pub_btn_label = "Unpublish (Make Draft)" if is_pub else "Publish to Students"
+        next_pub = "false" if is_pub else "true"
 
         page_cards: list[str] = []
         for page in sorted(doc.pages, key=lambda p: p.page_number):
@@ -294,13 +393,15 @@ def slide_inspector(
   <div>
     <h1 style="margin-bottom:4px;">{_esc(doc.title)}</h1>
     <div>
-      <span class="badge">{_esc(doc.subject.code)}</span>
+      <span class="badge">[{_esc(doc.subject.university)}] {_esc(doc.subject.code)}</span>
       <span class="badge">{_esc(doc.doc_type)}</span>
       <span class="badge">{doc.total_pages} pages</span>
       <span class="badge">{_esc(doc.ingestion_status)}</span>
+      <span class="badge">{'Published' if is_pub else 'Draft'}</span>
     </div>
   </div>
   <div>
+    <button id="publish-btn">{pub_btn_label}</button>
     <button class="secondary" id="reprocess-btn">Reprocess Document</button>
     <a href="/" style="margin-left:12px;">&larr; Back to Library</a>
   </div>
@@ -329,6 +430,16 @@ document.querySelectorAll('.asset-form').forEach((form) => {{
   }});
 }});
 
+document.getElementById('publish-btn').addEventListener('click', async () => {{
+  const res = await fetch('/api/documents/{doc.id}', {{
+    method: 'PATCH',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{ is_published: {next_pub} }})
+  }});
+  if (res.ok) {{ location.reload(); }}
+  else {{ alert(await res.text()); }}
+}});
+
 document.getElementById('reprocess-btn').addEventListener('click', async () => {{
   const btn = document.getElementById('reprocess-btn');
   btn.textContent = 'Reprocessing...';
@@ -338,4 +449,4 @@ document.getElementById('reprocess-btn').addEventListener('click', async () => {
 }});
 </script>
 """
-    return _layout(doc.title, body)
+    return _layout(doc.title, body, show_logout=container.settings.org_mode)
