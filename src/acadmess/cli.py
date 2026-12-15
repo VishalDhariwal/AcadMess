@@ -1,8 +1,9 @@
 """Command-line interface for Acadmess."""
 
+import json
 import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from acadmess.db.models import Document
 from acadmess.db.session import check_database_extensions, create_db_engine, session_scope
 from acadmess.ingestion.factory import build_ingestion_service
 from acadmess.ingestion.vision_enricher import VisionEnricher
+from acadmess.mcp.server import build_mcp_server
 from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
@@ -24,6 +26,7 @@ unit_app = typer.Typer(help="Manage ordered lecture units within a subject")
 ingest_app = typer.Typer(help="Ingest and inspect study materials")
 index_app = typer.Typer(help="Compute and backfill vector embeddings")
 search_app = typer.Typer(help="Test course-aware hybrid search")
+mcp_app = typer.Typer(help="Run and configure the Acadmess MCP server")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
@@ -31,6 +34,7 @@ app.add_typer(unit_app, name="unit")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(index_app, name="index")
 app.add_typer(search_app, name="search")
+app.add_typer(mcp_app, name="mcp")
 
 
 @app.command("info")
@@ -259,6 +263,50 @@ def search_query(
                 f"visuals={hit.has_visuals}"
             )
             typer.echo(f"   {hit.snippet[:160].replace(chr(10), ' ')}")
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    transport: Annotated[
+        Literal["stdio", "streamable-http"],
+        typer.Option(
+            "--transport",
+            help="MCP transport: stdio (Claude Desktop) or streamable-http (remote/ChatGPT)",
+        ),
+    ] = "stdio",
+    host: Annotated[str, typer.Option("--host", help="Bind host for HTTP transport")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind port for HTTP transport")] = 8000,
+    stateless_http: Annotated[
+        bool, typer.Option("--stateless-http", help="Run Streamable HTTP in stateless mode")
+    ] = False,
+) -> None:
+    """Start the Acadmess read-only MCP server."""
+    server = build_mcp_server(host=host, port=port, stateless_http=stateless_http)
+    server.run(transport=transport)
+
+
+@mcp_app.command("claude-config")
+def mcp_claude_config() -> None:
+    """Print a ready-to-paste Claude Desktop mcpServers JSON block."""
+    repo_dir = str(Path.cwd().resolve())
+    snippet = {
+        "mcpServers": {
+            "acadmess": {
+                "command": "uv",
+                "args": [
+                    "--directory",
+                    repo_dir,
+                    "run",
+                    "acadmess",
+                    "mcp",
+                    "serve",
+                    "--transport",
+                    "stdio",
+                ],
+            }
+        }
+    }
+    typer.echo(json.dumps(snippet, indent=2))
 
 
 if __name__ == "__main__":

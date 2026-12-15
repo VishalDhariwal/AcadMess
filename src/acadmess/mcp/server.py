@@ -1,0 +1,176 @@
+"""FastMCP server exposing read-only academic tutoring tools and resources."""
+
+import base64
+import json
+from typing import Any, Literal
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ImageContent, TextContent
+
+from acadmess.config import Settings, get_settings
+from acadmess.db.session import session_scope
+from acadmess.mcp.handlers import AcademicToolHandler
+from acadmess.retrieval.factory import build_retrieval_service
+from acadmess.storage.local import LocalFilesystemStorage
+
+TUTOR_INSTRUCTIONS = """\
+You are connected to Acadmess, the student's personal course-aware academic knowledge base.
+Follow these tutoring principles strictly:
+1. Discover courses (`list_subjects`) and syllabus order (`get_course_outline`) before teaching
+   a subject "from the beginning".
+2. Scope searches with `subject` whenever the course is known. If `search_course_materials`
+   returns `status: "ambiguous_subject"`, ask the student which course they mean instead of
+   mixing slides from different subjects.
+3. Prefer the teacher's exact definitions, notation, lecture ordering, and examples. Cite sources
+   inline as `[Document Title, Slide/Page X]`.
+4. Whenever a retrieved slide has `has_visuals: true` or `has_equations: true` and the question
+   depends on a diagram, chart, table layout, or formula, call `get_slide_image` to inspect the
+   original slide visually.
+5. Distinguish clearly between:
+   - **From your course material** (grounded in retrieved slides/pages),
+   - **Supplementary explanation** (general background added to clarify), and
+   - **Potential simplification or discrepancy** if a lecture slide appears imprecise.
+6. If `evidence_strength` is `"low"` or `"none"`, state clearly that the uploaded materials do
+   not cover the topic rather than pretending the slides support it."""
+
+
+def create_mcp_server(
+    handler: AcademicToolHandler,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    streamable_http_path: str = "/mcp",
+    stateless_http: bool = False,
+) -> FastMCP:
+    """Create and configure the Acadmess FastMCP server with all tools & resources."""
+    mcp = FastMCP(
+        name="acadmess",
+        instructions=TUTOR_INSTRUCTIONS,
+        host=host,
+        port=port,
+        streamable_http_path=streamable_http_path,
+        stateless_http=stateless_http,
+    )
+
+    @mcp.tool()
+    def list_subjects(term: str | None = None) -> dict[str, Any]:
+        """List available academic courses/subjects with document and unit counts."""
+        return handler.list_subjects(term=term)
+
+    @mcp.tool()
+    def get_course_outline(subject: str) -> dict[str, Any]:
+        """Retrieve a course's ordered lecture units, documents, and slide/page titles.
+
+        `subject` may be either a subject code (e.g. 'CS401') or subject UUID.
+        """
+        return handler.get_course_outline(subject=subject)
+
+    @mcp.tool()
+    def search_course_materials(
+        query: str,
+        subject: str | None = None,
+        unit_order: int | None = None,
+        doc_type: str | None = None,
+        chunk_types: list[str] | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        """Hybrid search (semantic + exact keyword/trigram + reranking) across course materials.
+
+        Returns provenance citations, parent slide flags (`has_visuals`, `has_equations`),
+        `evidence_strength`, and `ambiguous_subjects` when an unscoped query spans courses.
+        """
+        return handler.search_course_materials(
+            query=query,
+            subject=subject,
+            unit_order=unit_order,
+            doc_type=doc_type,
+            chunk_types=chunk_types,
+            limit=limit,
+        )
+
+    @mcp.tool()
+    def search_visual_assets(
+        query: str,
+        subject: str | None = None,
+        asset_types: list[str] | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        """Search diagrams, charts, figures, and equations across uploaded course materials."""
+        return handler.search_visual_assets(
+            query=query,
+            subject=subject,
+            asset_types=asset_types,
+            limit=limit,
+        )
+
+    @mcp.tool()
+    def get_slide_content(
+        document_id: str,
+        page_number: int,
+        end_page: int | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve full structured content (markdown, speaker notes, tables, visual metadata)
+        for a slide/page or a small consecutive range (up to 8 pages).
+        """
+        return handler.get_slide_content(
+            document_id=document_id,
+            page_number=page_number,
+            end_page=end_page,
+        )
+
+    @mcp.tool()
+    def get_slide_image(
+        page_id: str | None = None,
+        asset_id: str | None = None,
+        output_format: Literal["png", "webp"] = "png",
+    ) -> list[TextContent | ImageContent]:
+        """Fetch rendered image of a full slide (`page_id`) or cropped visual (`asset_id`)."""
+        meta, image_bytes, mime_type = handler.get_slide_image(
+            page_id=page_id,
+            asset_id=asset_id,
+            output_format=output_format,
+        )
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return [
+            TextContent(type="text", text=json.dumps(meta)),
+            ImageContent(type="image", data=encoded, mimeType=mime_type),
+        ]
+
+    @mcp.tool()
+    def get_related_slides(page_id: str, window: int = 2) -> dict[str, Any]:
+        """Retrieve neighbouring slides/pages before and after `page_id` in lecture order."""
+        return handler.get_related_slides(page_id=page_id, window=window)
+
+    @mcp.resource("acadmess://subjects")
+    def resource_subjects() -> str:
+        """JSON listing of registered academic subjects."""
+        return json.dumps(handler.list_subjects(), indent=2)
+
+    @mcp.resource("acadmess://subjects/{subject_code}/outline")
+    def resource_course_outline(subject_code: str) -> str:
+        """JSON syllabus and lecture outline for a subject."""
+        return json.dumps(handler.get_course_outline(subject=subject_code), indent=2)
+
+    return mcp
+
+
+def build_mcp_server(
+    settings: Settings | None = None,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    stateless_http: bool = False,
+) -> FastMCP:
+    """Build a ready-to-run FastMCP server wired to Postgres and local storage."""
+    cfg = settings or get_settings()
+    handler = AcademicToolHandler(
+        session_provider=session_scope,
+        storage=LocalFilesystemStorage(cfg.storage_root),
+        retrieval_service=build_retrieval_service(cfg),
+    )
+    return create_mcp_server(
+        handler,
+        host=host,
+        port=port,
+        stateless_http=stateless_http,
+    )

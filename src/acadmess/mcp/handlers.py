@@ -1,0 +1,294 @@
+"""Read-only academic knowledge engine handlers backing MCP tools and resources."""
+
+import io
+import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any, Literal
+
+from PIL import Image as PILImage
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from acadmess.db.models import CourseUnit, Document, Page, VisualAsset
+from acadmess.retrieval.context import ContextService
+from acadmess.retrieval.models import PageContext
+from acadmess.retrieval.search import RetrievalService
+from acadmess.services.courses import CourseService
+from acadmess.storage.base import StorageBackend
+
+
+def _parse_uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value.strip())
+    except (ValueError, AttributeError):
+        return None
+
+
+def _convert_image_bytes(
+    raw_bytes: bytes, source_ext: str, target_format: str
+) -> tuple[bytes, str]:
+    """Convert stored image bytes (e.g. webp) to target format (png or webp)."""
+    src = source_ext.lower().lstrip(".")
+    tgt = target_format.lower().lstrip(".")
+    if src == tgt or (src == "jpg" and tgt == "jpeg"):
+        mime = "image/jpeg" if src in {"jpg", "jpeg"} else f"image/{src}"
+        return raw_bytes, mime
+
+    with PILImage.open(io.BytesIO(raw_bytes)) as img:
+        buf = io.BytesIO()
+        if tgt == "png":
+            img.save(buf, format="PNG", optimize=True)
+            return buf.getvalue(), "image/png"
+        if tgt == "webp":
+            img.save(buf, format="WEBP", quality=85)
+            return buf.getvalue(), "image/webp"
+        img.convert("RGB").save(buf, format="JPEG", quality=88)
+        return buf.getvalue(), "image/jpeg"
+
+
+def _format_page_context(ctx: PageContext) -> dict[str, Any]:
+    return {
+        "page_id": str(ctx.citation.page_id),
+        "document_id": str(ctx.citation.document_id),
+        "document_title": ctx.citation.document_title,
+        "doc_type": ctx.citation.doc_type,
+        "subject_code": ctx.citation.subject_code,
+        "subject_name": ctx.citation.subject_name,
+        "unit_order": ctx.citation.unit_order,
+        "unit_title": ctx.citation.unit_title,
+        "page_number": ctx.citation.page_number,
+        "slide_title": ctx.citation.slide_title,
+        "clean_markdown": ctx.clean_markdown,
+        "speaker_notes": ctx.speaker_notes,
+        "has_rendered_image": ctx.rendered_image_key is not None,
+        "has_visuals": ctx.has_visuals,
+        "has_tables": ctx.has_tables,
+        "has_equations": ctx.has_equations,
+        "tables": [
+            {
+                "table_id": str(t.table_id),
+                "table_index": t.table_index,
+                "caption": t.caption,
+                "headers": t.headers,
+                "rows": t.rows,
+                "markdown_table": t.markdown_table,
+            }
+            for t in ctx.tables
+        ],
+        "visual_assets": [
+            {
+                "asset_id": str(a.asset_id),
+                "asset_index": a.asset_index,
+                "asset_type": a.asset_type,
+                "title": a.title,
+                "description": a.description,
+                "extracted_latex": a.extracted_latex,
+                "confidence": a.confidence,
+            }
+            for a in ctx.visual_assets
+        ],
+    }
+
+
+class AcademicToolHandler:
+    """Executes read-only MCP tool calls against the academic knowledge engine."""
+
+    def __init__(
+        self,
+        *,
+        session_provider: Callable[[], AbstractContextManager[Session]],
+        storage: StorageBackend,
+        retrieval_service: RetrievalService,
+        context_service: ContextService | None = None,
+        course_service: CourseService | None = None,
+    ) -> None:
+        self.session_provider = session_provider
+        self.storage = storage
+        self.retrieval_service = retrieval_service
+        self.context_service = context_service or ContextService()
+        self.course_service = course_service or CourseService()
+
+    def list_subjects(self, *, term: str | None = None) -> dict[str, Any]:
+        with self.session_provider() as session:
+            subjects = self.course_service.list_subjects(session, term=term)
+            doc_counts = dict(
+                session.execute(
+                    select(Document.subject_id, func.count(Document.id))
+                    .where(Document.ingestion_status == "ready")
+                    .group_by(Document.subject_id)
+                ).all()
+            )
+            unit_counts = dict(
+                session.execute(
+                    select(CourseUnit.subject_id, func.count(CourseUnit.id)).group_by(
+                        CourseUnit.subject_id
+                    )
+                ).all()
+            )
+            return {
+                "subjects": [
+                    {
+                        "subject_id": str(s.id),
+                        "code": s.code,
+                        "name": s.name,
+                        "term": s.term,
+                        "description": s.description,
+                        "aliases": s.aliases,
+                        "unit_count": int(unit_counts.get(s.id, 0)),
+                        "document_count": int(doc_counts.get(s.id, 0)),
+                    }
+                    for s in subjects
+                ]
+            }
+
+    def get_course_outline(self, *, subject: str) -> dict[str, Any]:
+        subj_uuid = _parse_uuid(subject)
+        with self.session_provider() as session:
+            outline = self.context_service.get_course_outline(
+                session,
+                subject_id=subj_uuid,
+                subject_code=None if subj_uuid else subject,
+            )
+            return outline.model_dump(mode="json")
+
+    def search_course_materials(
+        self,
+        *,
+        query: str,
+        subject: str | None = None,
+        unit_order: int | None = None,
+        doc_type: str | None = None,
+        chunk_types: list[str] | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        subj_uuid = _parse_uuid(subject) if subject else None
+        clamped_limit = max(1, min(limit, 15))
+        with self.session_provider() as session:
+            resp = self.retrieval_service.search_materials(
+                session,
+                query,
+                subject_id=subj_uuid,
+                subject_code=None if (subj_uuid or not subject) else subject,
+                unit_order=unit_order,
+                doc_type=doc_type,
+                chunk_types=chunk_types,
+                limit=clamped_limit,
+            )
+            return resp.model_dump(mode="json")
+
+    def search_visual_assets(
+        self,
+        *,
+        query: str,
+        subject: str | None = None,
+        asset_types: list[str] | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        subj_uuid = _parse_uuid(subject) if subject else None
+        clamped_limit = max(1, min(limit, 15))
+        with self.session_provider() as session:
+            resp = self.retrieval_service.search_visual_assets(
+                session,
+                query,
+                subject_id=subj_uuid,
+                subject_code=None if (subj_uuid or not subject) else subject,
+                asset_types=asset_types,
+                limit=clamped_limit,
+            )
+            return resp.model_dump(mode="json")
+
+    def get_slide_content(
+        self,
+        *,
+        document_id: str,
+        page_number: int,
+        end_page: int | None = None,
+    ) -> dict[str, Any]:
+        doc_uuid = uuid.UUID(document_id)
+        with self.session_provider() as session:
+            pages = self.context_service.get_slide_content(
+                session,
+                document_id=doc_uuid,
+                start_page=page_number,
+                end_page=end_page,
+                max_pages=8,
+            )
+            return {
+                "document_id": str(doc_uuid),
+                "pages": [_format_page_context(p) for p in pages],
+            }
+
+    def get_related_slides(self, *, page_id: str, window: int = 2) -> dict[str, Any]:
+        page_uuid = uuid.UUID(page_id)
+        with self.session_provider() as session:
+            pages = self.context_service.get_related_slides(
+                session, page_id=page_uuid, window=window
+            )
+            return {
+                "anchor_page_id": str(page_uuid),
+                "pages": [_format_page_context(p) for p in pages],
+            }
+
+    def get_slide_image(
+        self,
+        *,
+        page_id: str | None = None,
+        asset_id: str | None = None,
+        output_format: Literal["png", "webp"] = "png",
+    ) -> tuple[dict[str, Any], bytes, str]:
+        if not page_id and not asset_id:
+            raise ValueError("Provide either page_id or asset_id.")
+
+        with self.session_provider() as session:
+            if asset_id:
+                asset_uuid = uuid.UUID(asset_id)
+                asset = session.scalar(
+                    select(VisualAsset)
+                    .options(selectinload(VisualAsset.page).selectinload(Page.document))
+                    .where(VisualAsset.id == asset_uuid)
+                )
+                if asset is None:
+                    raise ValueError(f"VisualAsset {asset_id} not found.")
+                storage_key = asset.image_storage_key
+                meta = {
+                    "kind": "visual_asset",
+                    "asset_id": str(asset.id),
+                    "page_id": str(asset.page_id),
+                    "document_id": str(asset.document_id),
+                    "document_title": asset.page.document.title,
+                    "page_number": asset.page.page_number,
+                    "slide_title": asset.page.slide_title,
+                    "asset_type": asset.asset_type,
+                    "title": asset.title,
+                    "description": asset.description,
+                    "extracted_latex": asset.extracted_latex,
+                }
+            else:
+                page_uuid = uuid.UUID(page_id or "")
+                page = session.scalar(
+                    select(Page)
+                    .options(selectinload(Page.document).selectinload(Document.subject))
+                    .where(Page.id == page_uuid)
+                )
+                if page is None:
+                    raise ValueError(f"Page {page_id} not found.")
+                if not page.rendered_image_key:
+                    raise ValueError(
+                        f"Page {page_id} (page {page.page_number}) has no rendered slide image."
+                    )
+                storage_key = page.rendered_image_key
+                meta = {
+                    "kind": "slide_page",
+                    "page_id": str(page.id),
+                    "document_id": str(page.document_id),
+                    "subject_code": page.document.subject.code,
+                    "document_title": page.document.title,
+                    "page_number": page.page_number,
+                    "slide_title": page.slide_title,
+                }
+
+        raw_bytes = self.storage.read_bytes(storage_key)
+        ext = storage_key.rsplit(".", 1)[-1] if "." in storage_key else "png"
+        out_bytes, mime_type = _convert_image_bytes(raw_bytes, ext, output_format)
+        return meta, out_bytes, mime_type

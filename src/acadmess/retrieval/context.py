@@ -67,9 +67,9 @@ def _page_to_context(
         clean_markdown=page.clean_markdown or page.raw_text,
         speaker_notes=page.speaker_notes,
         rendered_image_key=page.rendered_image_key,
-        has_visuals=page.has_visuals,
-        has_tables=page.has_tables,
-        has_equations=page.has_equations,
+        has_visuals=bool(page.has_visuals),
+        has_tables=bool(page.has_tables),
+        has_equations=bool(page.has_equations),
         tables=tables,
         visual_assets=assets,
     )
@@ -109,9 +109,9 @@ class ContextService:
                     page_id=p.id,
                     page_number=p.page_number,
                     slide_title=p.slide_title,
-                    has_visuals=p.has_visuals,
-                    has_tables=p.has_tables,
-                    has_equations=p.has_equations,
+                    has_visuals=bool(p.has_visuals),
+                    has_tables=bool(p.has_tables),
+                    has_equations=bool(p.has_equations),
                 )
                 for p in sorted(doc.pages, key=lambda pg: pg.page_number)
             ]
