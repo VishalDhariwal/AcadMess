@@ -5,7 +5,10 @@ import json
 from collections.abc import Callable
 from typing import Any, Literal
 
+from mcp.server.auth.provider import TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ImageContent, TextContent
 
 from acadmess.auth.scope import AccessScope
@@ -43,6 +46,9 @@ def create_mcp_server(
     port: int = 8000,
     streamable_http_path: str = "/mcp",
     stateless_http: bool = False,
+    token_verifier: TokenVerifier | None = None,
+    auth: AuthSettings | None = None,
+    transport_security: TransportSecuritySettings | None = None,
 ) -> FastMCP:
     """Create and configure the Acadmess FastMCP server with all tools & resources."""
     mcp = FastMCP(
@@ -52,6 +58,9 @@ def create_mcp_server(
         port=port,
         streamable_http_path=streamable_http_path,
         stateless_http=stateless_http,
+        token_verifier=token_verifier,
+        auth=auth,
+        transport_security=transport_security,
     )
 
     @mcp.tool()

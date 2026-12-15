@@ -15,19 +15,28 @@ class BearerAuthMiddleware:
         *,
         token: str | None,
         protect_ui: bool = False,
+        protect_mcp: bool = True,
     ) -> None:
         self.app = app
         self.token = token.strip() if token else None
         self.protect_ui = protect_ui
+        self.protect_mcp = protect_mcp
 
     def _requires_auth(self, path: str) -> bool:
         if not self.token:
             return False
         if path == "/healthz" or path.startswith("/admin/") or path.startswith("/oauth/"):
             return False
-        if path.startswith("/.well-known/"):
+        if path.startswith("/.well-known/") or path in {
+            "/register",
+            "/authorize",
+            "/token",
+            "/revoke",
+        }:
             return False
-        if path.startswith("/api") or path.startswith("/mcp"):
+        if path.startswith("/api"):
+            return True
+        if self.protect_mcp and path.startswith("/mcp"):
             return True
         if self.protect_ui:
             return True
