@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+import uvicorn
 from sqlalchemy import select
 
+from acadmess.api.app import create_app
 from acadmess.config import get_settings
 from acadmess.db.models import Document
 from acadmess.db.session import check_database_extensions, create_db_engine, session_scope
@@ -27,6 +29,7 @@ ingest_app = typer.Typer(help="Ingest and inspect study materials")
 index_app = typer.Typer(help="Compute and backfill vector embeddings")
 search_app = typer.Typer(help="Test course-aware hybrid search")
 mcp_app = typer.Typer(help="Run and configure the Acadmess MCP server")
+api_app = typer.Typer(help="Run the FastAPI management API and Slide Inspector UI")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
@@ -35,6 +38,7 @@ app.add_typer(ingest_app, name="ingest")
 app.add_typer(index_app, name="index")
 app.add_typer(search_app, name="search")
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(api_app, name="api")
 
 
 @app.command("info")
@@ -307,6 +311,19 @@ def mcp_claude_config() -> None:
         }
     }
     typer.echo(json.dumps(snippet, indent=2))
+
+
+@api_app.command("serve")
+def api_serve(
+    host: Annotated[str, typer.Option("--host", help="Bind host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind port")] = 8080,
+    with_mcp: Annotated[
+        bool, typer.Option("--with-mcp/--no-mcp", help="Mount /mcp Streamable HTTP endpoint")
+    ] = True,
+) -> None:
+    """Start the FastAPI management API and Slide Inspector web UI."""
+    fastapi_app = create_app(mount_mcp=with_mcp)
+    uvicorn.run(fastapi_app, host=host, port=port)
 
 
 if __name__ == "__main__":
