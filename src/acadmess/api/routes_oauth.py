@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import ContainerDep
+from acadmess.api.ui.icons import icon_book
 from acadmess.auth.oauth_server import (
     AcadmessOAuthProvider,
     PendingConsentTx,
@@ -82,11 +83,20 @@ def _render_oauth_login_html(
         sem_opts = "".join(f'<option value="{s}">Semester {s}</option>' for s in range(1, 9))
         catalog_json = json.dumps(offerings)
         scope_section = f"""
-      <div style="background:#f8fafc;border:1px solid #dde2ec;
-        border-radius:8px;padding:12px;margin-top:12px;">
-        <div style="font-size:0.82rem;font-weight:700;color:#1e40af;margin-bottom:6px;">
-          Testing Mode: Select Your Academic Scope
+      <details style="background:#f8fafc;border:1px solid #dde2ec;
+        border-radius:8px;padding:10px 12px;margin-top:12px;">
+        <summary style="font-size:0.82rem;font-weight:700;color:#1e40af;cursor:pointer;">
+          Testing Mode: Select Your Academic Scope (New University Student Only)
+        </summary>
+        <div style="font-size:0.78rem;color:#5a6578;margin:6px 0 8px;">
+          Personal Workspace users and already-enrolled accounts can leave this closed and just
+          sign in above.
         </div>
+        <label style="display:flex;align-items:center;font-weight:600;margin:6px 0;">
+          <input type="checkbox" name="override_scope" value="true"
+            style="width:auto;margin-right:6px;" />
+          Apply this semester scope on sign-in / sign-up
+        </label>
         <label>Full Name (for new student sign-up)</label>
         <input type="text" name="full_name" placeholder="Student Name" />
         <label>University</label>
@@ -96,7 +106,7 @@ def _render_oauth_login_html(
         <label>Semester (1–8)</label>
         <select name="semester" id="sem-select">{sem_opts}</select>
         <div id="electives-box" style="margin-top:8px;"></div>
-      </div>
+      </details>
       <script>
       const CATALOG = {catalog_json};
       function renderElectives() {{
@@ -139,35 +149,55 @@ def _render_oauth_login_html(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Authorize Acadmess — Connect LLM</title>
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #f6f7fb; color: #1b2432; margin: 0; display: grid; place-items: center;
-      min-height: 100vh; padding: 20px; }}
-    .card {{ width: 100%; max-width: 460px; background: #fff; border: 1px solid #dde2ec;
-      border-radius: 12px; padding: 24px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05); }}
-    label {{ display: block; font-size: 0.85rem; font-weight: 600; margin: 10px 0 4px;
-      color: #5a6578; }}
-    input, select {{ width: 100%; box-sizing: border-box; padding: 9px 10px;
-      border: 1px solid #dde2ec; border-radius: 6px; font: inherit; background: #fff; }}
-    button {{ margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 6px;
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: #f9fafb; color: #111827; margin: 0; display: grid; place-items: center;
+      min-height: 100vh; padding: 20px; -webkit-font-smoothing: antialiased;
+    }}
+    .wrap {{ width: 100%; max-width: 452px; }}
+    .brand {{
+      display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+      font-weight: 700; font-size: 1.08rem;
+    }}
+    .brand-mark {{
+      width: 30px; height: 30px; border-radius: 8px;
+      background: #eff6ff; color: #2563eb; display: grid; place-items: center;
+    }}
+    .card {{
+      background: #fff; border: 1px solid #e5e7eb;
+      border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+    }}
+    label {{ display: block; font-size: 0.82rem; font-weight: 600; margin: 10px 0 4px;
+      color: #4b5563; }}
+    input, select {{ width: 100%; box-sizing: border-box; padding: 9px 11px;
+      border: 1px solid #e5e7eb; border-radius: 8px; font: inherit; background: #fff; }}
+    input:focus, select:focus {{ outline: 2px solid #bfdbfe; border-color: #2563eb; }}
+    button {{ margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
       background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }}
+    button:hover {{ background: #1d4ed8; }}
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2 style="margin-top:0;">Connect External AI to Acadmess</h2>
-    <p style="color:#5a6578;font-size:0.9rem;">
-      Sign in to grant ChatGPT or Claude read-only MCP access to your authorized workspaces.
-    </p>
-    {err_html}
-    <form method="post" action="/oauth/login">
-      <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
-      <label>Email</label>
-      <input type="email" name="email" required placeholder="learner@university.edu" />
-      <label>Password</label>
-      <input type="password" name="password" required minlength="6" />
-      {scope_section}
-      <button type="submit">Continue</button>
-    </form>
+  <div class="wrap">
+    <div class="brand"><span class="brand-mark">{icon_book(18)}</span><span>Acadmess</span></div>
+    <div class="card">
+      <h2 style="margin-top:0;font-size:1.25rem;letter-spacing:-0.01em;">
+        Connect External AI to Acadmess
+      </h2>
+      <p style="color:#6b7280;font-size:0.89rem;">
+        Sign in to grant ChatGPT or Claude read-only MCP access to your authorized workspaces.
+      </p>
+      {err_html}
+      <form method="post" action="/oauth/login">
+        <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
+        <label>Email</label>
+        <input type="email" name="email" required placeholder="learner@university.edu" />
+        <label>Password</label>
+        <input type="password" name="password" required minlength="6" />
+        {scope_section}
+        <button type="submit">Continue</button>
+      </form>
+    </div>
   </div>
 </body>
 </html>"""
@@ -215,29 +245,48 @@ def _render_workspace_consent_html(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Choose Workspaces — Acadmess OAuth</title>
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #f6f7fb; color: #1b2432; margin: 0; display: grid; place-items: center;
-      min-height: 100vh; padding: 20px; }}
-    .card {{ width: 100%; max-width: 480px; background: #fff; border: 1px solid #dde2ec;
-      border-radius: 12px; padding: 24px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05); }}
-    button {{ margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 6px;
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: #f9fafb; color: #111827; margin: 0; display: grid; place-items: center;
+      min-height: 100vh; padding: 20px; -webkit-font-smoothing: antialiased;
+    }}
+    .wrap {{ width: 100%; max-width: 480px; }}
+    .brand {{
+      display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+      font-weight: 700; font-size: 1.08rem;
+    }}
+    .brand-mark {{
+      width: 30px; height: 30px; border-radius: 8px;
+      background: #eff6ff; color: #2563eb; display: grid; place-items: center;
+    }}
+    .card {{
+      background: #fff; border: 1px solid #e5e7eb;
+      border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+    }}
+    button {{ margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
       background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }}
+    button:hover {{ background: #1d4ed8; }}
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2 style="margin-top:0;">Choose Workspaces to Share</h2>
-    <p style="color:#5a6578;font-size:0.9rem;">
-      Signed in as <strong>{html.escape(user_email)}</strong>. Select which workspaces this LLM
-      connection can read:
-    </p>
-    {err_html}
-    <form method="post" action="/oauth/login">
-      <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
-      <input type="hidden" name="consent_token" value="{html.escape(consent_token)}" />
-      {items}
-      <button type="submit">Authorize Selected Workspaces</button>
-    </form>
+  <div class="wrap">
+    <div class="brand"><span class="brand-mark">{icon_book(18)}</span><span>Acadmess</span></div>
+    <div class="card">
+      <h2 style="margin-top:0;font-size:1.25rem;letter-spacing:-0.01em;">
+        Choose Workspaces to Share
+      </h2>
+      <p style="color:#6b7280;font-size:0.89rem;">
+        Signed in as <strong>{html.escape(user_email)}</strong>. Select which workspaces this LLM
+        connection can read:
+      </p>
+      {err_html}
+      <form method="post" action="/oauth/login">
+        <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
+        <input type="hidden" name="consent_token" value="{html.escape(consent_token)}" />
+        {items}
+        <button type="submit">Authorize Selected Workspaces</button>
+      </form>
+    </div>
   </div>
 </body>
 </html>"""
@@ -289,6 +338,7 @@ def oauth_login_submit(
     program: Annotated[str | None, Form()] = None,
     semester: Annotated[int | None, Form()] = None,
     elective_ids: Annotated[list[str] | None, Form()] = None,
+    override_scope: Annotated[str | None, Form()] = None,
     consent_token: Annotated[str | None, Form()] = None,
     workspace_ids: Annotated[list[str] | None, Form()] = None,
 ) -> HTMLResponse | RedirectResponse:
@@ -413,6 +463,7 @@ def oauth_login_submit(
 
         if (
             allow_self
+            and (existing is None or override_scope == "true")
             and university
             and program
             and semester is not None

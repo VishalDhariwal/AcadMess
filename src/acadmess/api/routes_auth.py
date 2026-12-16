@@ -13,6 +13,7 @@ from acadmess.api.deps import (
     PortalContext,
     resolve_portal_context,
 )
+from acadmess.api.ui.icons import icon_book
 from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, create_admin_session_token
 
 router = APIRouter(tags=["portal-auth"])
@@ -64,44 +65,49 @@ def _render_auth_shell(
   <title>{html.escape(page_title)} — Acadmess</title>
   <style>
     :root {{
-      --bg: #f3f6fb; --card: #ffffff; --border: #dde3ee;
-      --text: #141c2b; --muted: #5b677d; --accent: #2563eb; --accent-dark: #1d4ed8;
+      --bg: #f9fafb; --card: #ffffff; --border: #e5e7eb;
+      --text: #111827; --muted: #6b7280; --accent: #2563eb; --accent-dark: #1d4ed8;
     }}
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: radial-gradient(circle at top right, #e8f0ff 0%, var(--bg) 52%);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
       color: var(--text); margin: 0; min-height: 100vh;
       display: grid; place-items: center; padding: 20px;
+      -webkit-font-smoothing: antialiased;
     }}
-    .shell {{ width: 100%; max-width: 460px; }}
+    .shell {{ width: 100%; max-width: 448px; }}
     .brand {{
       display: flex; align-items: center; gap: 10px;
-      margin-bottom: 14px; font-weight: 700; font-size: 1.08rem;
+      margin-bottom: 16px; font-weight: 700; font-size: 1.12rem; letter-spacing: -0.01em;
+    }}
+    .brand-mark {{
+      width: 30px; height: 30px; border-radius: 8px;
+      background: #eff6ff; color: var(--accent); display: grid; place-items: center;
     }}
     .pill {{
-      background: #dbeafe; color: #1e40af; font-size: 0.72rem;
+      background: #eff6ff; color: #1e40af; font-size: 0.71rem;
       padding: 3px 9px; border-radius: 999px; font-weight: 700; letter-spacing: 0.02em;
     }}
     .card {{
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 14px; padding: 28px;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+      border-radius: 12px; padding: 28px;
+      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
     }}
-    h1 {{ margin: 0 0 6px; font-size: 1.35rem; }}
+    h1 {{ margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -0.02em; }}
     .sub {{ margin: 0 0 18px; color: var(--muted); font-size: 0.9rem; line-height: 1.45; }}
     .err-box {{
       background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
       padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem;
     }}
     label {{
-      display: block; font-size: 0.83rem; font-weight: 600;
-      margin: 12px 0 5px; color: var(--muted);
+      display: block; font-size: 0.82rem; font-weight: 600;
+      margin: 12px 0 5px; color: #4b5563;
     }}
     .pw-wrap {{ position: relative; }}
     input {{
-      width: 100%; padding: 10px 12px; border: 1px solid var(--border);
-      border-radius: 8px; font: inherit; background: #fff;
+      width: 100%; padding: 9px 12px; border: 1px solid var(--border);
+      border-radius: 8px; font: inherit; background: #fff; color: var(--text);
     }}
     input:focus {{ outline: 2px solid #bfdbfe; border-color: var(--accent); }}
     .toggle-pw {{
@@ -110,8 +116,8 @@ def _render_auth_shell(
       font-weight: 600; cursor: pointer; padding: 4px 6px; width: auto; margin: 0;
     }}
     button.primary {{
-      margin-top: 18px; width: 100%; padding: 11px; border: 0; border-radius: 8px;
-      background: var(--accent); color: #fff; font-weight: 600; font-size: 0.95rem;
+      margin-top: 18px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+      background: var(--accent); color: #fff; font-weight: 600; font-size: 0.93rem;
       cursor: pointer;
     }}
     button.primary:hover {{ background: var(--accent-dark); }}
@@ -127,6 +133,7 @@ def _render_auth_shell(
 <body>
   <div class="shell">
     <div class="brand">
+      <span class="brand-mark">{icon_book(18)}</span>
       <span>Acadmess</span>
       <span class="pill">{html.escape(pill)}</span>
     </div>

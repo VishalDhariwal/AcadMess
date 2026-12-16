@@ -335,10 +335,18 @@ def test_curriculum_toggle_delete_and_scalable_teacher_dashboard(tmp_path: Path)
 
         dash = client.get("/")
         assert dash.status_code == 200
-        assert "Courses &amp; Units" in dash.text
-        assert "Curriculum &amp; Electives" in dash.text
-        assert "Materials &amp; Versions" in dash.text
-        assert "filter-q" in dash.text
+        assert "Your Subjects" in dash.text
+        assert "Recent Materials" in dash.text
+        assert "global-search-input" in dash.text
+        assert "Semester Curriculum" in dash.text
+
+        curr_page = client.get("/ui/curriculum")
+        assert curr_page.status_code == 200
+        assert "Semester Curriculum &amp; Electives" in curr_page.text
+
+        mats_page = client.get("/ui/materials")
+        assert mats_page.status_code == 200
+        assert "Materials &amp; Versions" in mats_page.text
 
         removed = client.delete(f"/api/curriculum/{offering_id}")
         assert removed.status_code == 204
