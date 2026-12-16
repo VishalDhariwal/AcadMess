@@ -16,7 +16,7 @@ from acadmess.config import Settings, get_settings
 from acadmess.db.session import session_scope
 from acadmess.mcp.handlers import AcademicToolHandler
 from acadmess.retrieval.factory import build_retrieval_service
-from acadmess.storage.local import LocalFilesystemStorage
+from acadmess.storage.factory import build_storage_backend
 
 TUTOR_INSTRUCTIONS = """\
 You are connected to Acadmess, the student's personal course-aware academic knowledge base.
@@ -177,7 +177,7 @@ def build_mcp_server(
     cfg = settings or get_settings()
     handler = AcademicToolHandler(
         session_provider=session_scope,
-        storage=LocalFilesystemStorage(cfg.storage_root),
+        storage=build_storage_backend(cfg),
         retrieval_service=build_retrieval_service(cfg),
         scope_resolver=scope_resolver,
     )

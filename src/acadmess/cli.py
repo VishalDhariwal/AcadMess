@@ -22,7 +22,8 @@ from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
 from acadmess.services.users import UserService
-from acadmess.storage.local import LocalFilesystemStorage
+from acadmess.services.workspaces import WorkspaceService
+from acadmess.storage.factory import build_storage_backend
 
 app = typer.Typer(help="Acadmess: Personal Academic Knowledge Engine CLI")
 db_app = typer.Typer(help="Database diagnostics and utilities")
@@ -36,6 +37,7 @@ mcp_app = typer.Typer(help="Run and configure the Acadmess MCP server")
 api_app = typer.Typer(help="Run the FastAPI management API and Slide Inspector UI")
 admin_app = typer.Typer(help="Bootstrap admin accounts")
 user_app = typer.Typer(help="Manage users and course enrollments")
+workspace_app = typer.Typer(help="Manage personal & university workspaces, invites, and quotas")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
@@ -48,6 +50,7 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(api_app, name="api")
 app.add_typer(admin_app, name="admin")
 app.add_typer(user_app, name="user")
+app.add_typer(workspace_app, name="workspace")
 
 
 @app.command("info")
@@ -288,7 +291,7 @@ def ingest_enrich(
 
     doc_uuid = uuid.UUID(document_id)
     enricher = VisionEnricher(provider, max_assets_per_doc=cfg.vision_max_assets_per_doc)
-    storage = LocalFilesystemStorage(cfg.storage_root)
+    storage = build_storage_backend(cfg)
     with session_scope() as session:
         res = enricher.enrich_stored_document(session, storage, doc_uuid, force=force)
         typer.echo(
@@ -520,6 +523,114 @@ def user_list(
                 f"{u.university or '-'} | {u.program or '-'} | Sem {u.current_semester or '-'}"
             )
             typer.echo(f"[{u.role}] {u.email} ({u.full_name}) -> {scope_str}")
+
+
+@workspace_app.command("list")
+def workspace_list(
+    kind: Annotated[str | None, typer.Option("--kind", help="personal|university")] = None,
+) -> None:
+    """List workspaces and their configured quotas."""
+    svc = WorkspaceService()
+    with session_scope() as session:
+        rows = svc.list_workspaces(session, kind=kind)
+        if not rows:
+            typer.echo("No workspaces found.")
+            return
+        for ws in rows:
+            mb = round(ws.max_storage_bytes / (1024 * 1024), 1)
+            typer.echo(
+                f"[{ws.kind}] {ws.slug} ({ws.name}) | "
+                f"limits: {mb} MB, {ws.max_documents} docs, {ws.max_pages} pages"
+            )
+
+
+@workspace_app.command("create")
+def workspace_create(
+    name: Annotated[str, typer.Option("--name", help="Workspace display name")],
+    kind: Annotated[Literal["university", "personal"], typer.Option("--kind")] = "university",
+    slug: Annotated[str | None, typer.Option("--slug")] = None,
+) -> None:
+    """Create a university or personal workspace."""
+    svc = WorkspaceService()
+    with session_scope() as session:
+        ws = svc.create_workspace(session, name=name, kind=kind, slug=slug)
+        typer.echo(f"Created [{ws.kind}] workspace {ws.slug} (id={ws.id})")
+
+
+@workspace_app.command("quota")
+def workspace_quota(
+    slug: Annotated[str, typer.Option("--slug", help="Workspace slug")],
+) -> None:
+    """Show storage, document, and page usage for a workspace."""
+    svc = WorkspaceService()
+    with session_scope() as session:
+        ws = svc.get_workspace(session, slug=slug)
+        if ws is None:
+            typer.secho(f"Workspace {slug!r} not found.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        usage = svc.get_quota_usage(session, ws.id)
+        typer.echo(
+            f"Workspace {ws.slug}: {usage.used_mb}/{usage.max_mb} MB ({usage.percent_used}%), "
+            f"{usage.used_documents}/{usage.max_documents} docs, "
+            f"{usage.used_pages}/{usage.max_pages} pages"
+        )
+
+
+@workspace_app.command("assign-teacher")
+def workspace_assign_teacher(
+    workspace: Annotated[str, typer.Option("--workspace", help="Workspace slug")],
+    email: Annotated[str, typer.Option("--email", help="Approved teacher email")],
+    subject: Annotated[str | None, typer.Option("--subject", help="Optional subject code")] = None,
+) -> None:
+    """Approve a user as a teacher in a university workspace (and optionally assign a subject)."""
+    ws_svc = WorkspaceService()
+    user_svc = UserService()
+    course_svc = CourseService()
+    with session_scope() as session:
+        ws = ws_svc.get_workspace(session, slug=workspace)
+        if ws is None:
+            typer.secho(f"Workspace {workspace!r} not found.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        user = user_svc.get_by_email(session, email)
+        if user is None:
+            typer.secho(f"User {email!r} not found.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        ws_svc.assign_member(session, workspace_id=ws.id, user_id=user.id, role="teacher")
+        if subject:
+            subj = course_svc.get_subject_by_code(session, subject, workspace_id=ws.id)
+            if subj is None:
+                subj = course_svc.get_subject_by_code(session, subject, university=ws.name)
+            if subj is None:
+                typer.secho(f"Subject {subject!r} not found.", fg=typer.colors.RED, err=True)
+                raise typer.Exit(code=1)
+            ws_svc.assign_subject_instructor(session, subject_id=subj.id, user_id=user.id)
+        typer.echo(f"Assigned {user.email} as teacher in {ws.slug}")
+
+
+@workspace_app.command("invite-create")
+def workspace_invite_create(
+    workspace: Annotated[str, typer.Option("--workspace", help="University workspace slug")],
+    program: Annotated[str, typer.Option("--program", help="Degree/program")],
+    semester: Annotated[int, typer.Option("--semester", help="Semester 1-8")],
+    max_uses: Annotated[int | None, typer.Option("--max-uses")] = None,
+) -> None:
+    """Create a student invite code for joining a university workspace."""
+    ws_svc = WorkspaceService()
+    with session_scope() as session:
+        ws = ws_svc.get_workspace(session, slug=workspace)
+        if ws is None:
+            typer.secho(f"Workspace {workspace!r} not found.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        inv = ws_svc.create_student_invite_code(
+            session,
+            workspace_id=ws.id,
+            program=program,
+            semester=semester,
+            max_uses=max_uses,
+        )
+        typer.echo(
+            f"Invite code: {inv.code} ({ws.slug} | {inv.program} | Sem {inv.semester})"
+        )
 
 
 if __name__ == "__main__":

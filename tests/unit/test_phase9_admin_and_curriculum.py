@@ -193,10 +193,10 @@ def _build_org_admin_client(tmp_path: Path):
 def test_org_mode_blocks_unauthenticated_and_non_admin_users(tmp_path: Path) -> None:
     client, cfg, student_id, doc_id, _offerings, _doc = _build_org_admin_client(tmp_path)
 
-    # Unauthenticated UI redirects to /admin/login; REST API returns 401
+    # Unauthenticated UI redirects to /login; REST API returns 401
     ui_resp = client.get("/", follow_redirects=False)
     assert ui_resp.status_code == 303
-    assert ui_resp.headers["location"] == "/admin/login"
+    assert ui_resp.headers["location"] == "/login"
 
     assert client.get("/api/subjects").status_code == 401
     assert client.post("/api/curriculum", json={}).status_code == 401

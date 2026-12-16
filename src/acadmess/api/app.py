@@ -16,6 +16,7 @@ from acadmess.api.routes_auth import router as auth_router
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
 from acadmess.api.routes_oauth import router as oauth_router
+from acadmess.api.routes_workspaces import router as workspaces_router
 from acadmess.auth.oauth_server import AcadmessOAuthProvider
 from acadmess.auth.verifier import AcadmessTokenVerifier, build_http_scope_resolver
 from acadmess.mcp.handlers import AcademicToolHandler
@@ -83,12 +84,22 @@ def create_app(
 
         @asynccontextmanager
         async def _lifespan(_app: FastAPI):
-            async with mcp_server.session_manager.run():
-                yield
+            try:
+                async with mcp_server.session_manager.run():
+                    yield
+            finally:
+                active_container.shutdown_worker()
 
         app = FastAPI(title="Acadmess API", version="0.1.0", lifespan=_lifespan)
     else:
-        app = FastAPI(title="Acadmess API", version="0.1.0")
+        @asynccontextmanager
+        async def _lifespan(_app: FastAPI):
+            try:
+                yield
+            finally:
+                active_container.shutdown_worker()
+
+        app = FastAPI(title="Acadmess API", version="0.1.0", lifespan=_lifespan)
 
     app.state.container = active_container
     app.state.oauth_provider = oauth_provider
@@ -96,6 +107,7 @@ def create_app(
     app.include_router(oauth_router)
     app.include_router(courses_router)
     app.include_router(documents_router)
+    app.include_router(workspaces_router)
     app.include_router(ui_router)
 
     @app.get("/healthz")

@@ -105,12 +105,15 @@ class IngestionService:
         *,
         subject_code: str,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         unit_order: int | None = None,
         doc_type: str = "slides",
         doc_order: int = 0,
         title: str | None = None,
         is_published: bool = True,
         parent_document_id: uuid.UUID | None = None,
+        existing_document_id: uuid.UUID | None = None,
+        existing_job_id: uuid.UUID | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
         embed: bool = True,
@@ -133,7 +136,10 @@ class IngestionService:
             subject = parent_doc.subject
         else:
             subject = self.course_service.get_subject_by_code(
-                session, subject_code, university=university
+                session,
+                subject_code,
+                university=None if workspace_id is not None else university,
+                workspace_id=workspace_id,
             )
             if subject is None:
                 raise ValueError(
@@ -157,7 +163,17 @@ class IngestionService:
         previous_version_id: uuid.UUID | None = None
         effective_published = is_published
 
-        if parent_doc is not None:
+        if existing_document_id is not None:
+            existing_doc = session.scalar(
+                select(Document).where(Document.id == existing_document_id)
+            )
+            if existing_doc is None:
+                raise ValueError(f"Queued document {existing_document_id} not found.")
+            version_group_id = existing_doc.version_group_id or existing_doc.id
+            version_number = getattr(existing_doc, "version_number", 1) or 1
+            previous_version_id = getattr(existing_doc, "previous_version_id", None)
+            effective_published = existing_doc.is_published
+        elif parent_doc is not None:
             version_group_id = parent_doc.version_group_id or parent_doc.id
             if parent_doc.version_group_id is None:
                 parent_doc.version_group_id = version_group_id
@@ -247,12 +263,22 @@ class IngestionService:
             version_group_id = (
                 existing_doc.version_group_id or doc_id if existing_doc is not None else doc_id
             )
-        src_key = document_source_key(str(subject.id), str(doc_id), file_path.name)
-        self.storage.save_bytes(src_key, file_path.read_bytes())
+        raw_bytes = file_path.read_bytes()
+        file_size = len(raw_bytes)
+        ws_key = (
+            str(subject.workspace_id)
+            if getattr(subject, "workspace_id", None) is not None
+            else None
+        )
+        src_key = document_source_key(
+            str(subject.id), str(doc_id), file_path.name, workspace_id=ws_key
+        )
+        self.storage.save_bytes(src_key, raw_bytes)
 
         if existing_doc is None:
             doc = Document(
                 id=doc_id,
+                workspace_id=getattr(subject, "workspace_id", None),
                 subject_id=subject.id,
                 unit_id=effective_unit_id,
                 version_group_id=version_group_id,
@@ -264,6 +290,7 @@ class IngestionService:
                 source_filename=file_path.name,
                 source_mime_type=self._guess_mime(ext),
                 file_sha256=file_hash,
+                file_size_bytes=file_size,
                 source_storage_key=src_key,
                 ingestion_status="processing",
                 ingestion_version=self.INGESTION_VERSION,
@@ -273,10 +300,12 @@ class IngestionService:
             session.flush()
         else:
             doc = existing_doc
+            doc.workspace_id = getattr(subject, "workspace_id", None) or doc.workspace_id
             doc.unit_id = effective_unit_id if effective_unit_id is not None else doc.unit_id
             doc.doc_order = effective_doc_order or doc.doc_order
             doc.title = doc_title
             doc.doc_type = effective_doc_type
+            doc.file_size_bytes = file_size
             doc.source_storage_key = src_key
             doc.ingestion_status = "processing"
             doc.ingestion_version = self.INGESTION_VERSION
@@ -285,13 +314,23 @@ class IngestionService:
             doc.pages.clear()
             session.flush()
 
-        job = IngestionJob(
-            document_id=doc.id,
-            status="running",
-            stage="parsing",
-            started_at=datetime.now(UTC),
-        )
-        session.add(job)
+        job = None
+        if existing_job_id is not None:
+            job = session.scalar(
+                select(IngestionJob).where(IngestionJob.id == existing_job_id)
+            )
+        if job is None:
+            job = IngestionJob(
+                document_id=doc.id,
+                status="running",
+                stage="parsing",
+                started_at=datetime.now(UTC),
+            )
+            session.add(job)
+        else:
+            job.status = "running"
+            job.stage = "parsing"
+            job.started_at = job.started_at or datetime.now(UTC)
         session.flush()
 
         try:
@@ -319,6 +358,7 @@ class IngestionService:
                         str(doc.id),
                         ext_page.page_number,
                         ext_page.rendered_image_ext,
+                        workspace_id=ws_key,
                     )
                     self.storage.save_bytes(rendered_key, ext_page.rendered_image_bytes)
 
@@ -363,6 +403,7 @@ class IngestionService:
                         ext_page.page_number,
                         asset.asset_index,
                         asset.image_ext,
+                        workspace_id=ws_key,
                     )
                     self.storage.save_bytes(a_key, asset.image_bytes)
                     session.add(

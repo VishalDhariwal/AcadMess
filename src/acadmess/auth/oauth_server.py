@@ -43,6 +43,14 @@ class PendingAuthTx(BaseModel):
     exp: int
 
 
+class PendingConsentTx(BaseModel):
+    """Signed short-lived consent token binding an authenticated user to a pending OAuth tx."""
+
+    tx_token: str
+    user_id: str
+    exp: int
+
+
 def _sign_tx(payload_b64: str, secret: str) -> str:
     mac = hmac.new(
         secret.encode("utf-8"),
@@ -71,6 +79,29 @@ def decode_auth_tx(token: str, secret: str) -> PendingAuthTx | None:
         if tx.exp < int(time.time()):
             return None
         return tx
+    except Exception:
+        return None
+
+
+def encode_consent_tx(consent: PendingConsentTx, secret: str) -> str:
+    """Serialize and HMAC-sign a pending multi-workspace consent step."""
+    raw = consent.model_dump_json().encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"{payload_b64}.{_sign_tx(payload_b64, secret)}"
+
+
+def decode_consent_tx(token: str, secret: str) -> PendingConsentTx | None:
+    """Verify signature and expiry of a pending workspace consent token."""
+    try:
+        payload_b64, sig = token.split(".", 1)
+        if not hmac.compare_digest(sig, _sign_tx(payload_b64, secret)):
+            return None
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        consent = PendingConsentTx.model_validate_json(raw)
+        if consent.exp < int(time.time()):
+            return None
+        return consent
     except Exception:
         return None
 
@@ -145,14 +176,16 @@ class AcadmessOAuthProvider(
         *,
         tx_token: str,
         user_id: uuid.UUID,
+        authorized_workspace_ids: list[uuid.UUID] | None = None,
     ) -> str:
-        """Issue a single-use PKCE authorization code after student login."""
+        """Issue a single-use PKCE authorization code after login and workspace consent."""
         tx = decode_auth_tx(tx_token, self.settings.session_secret)
         if tx is None:
             raise ValueError("Authorization session expired or invalid. Please retry from ChatGPT.")
 
         raw_code = secrets.token_urlsafe(32)
         expires_at = datetime.now(UTC) + timedelta(minutes=5)
+        ws_ids = [str(w) for w in (authorized_workspace_ids or [])]
         session.add(
             OAuthCode(
                 code=raw_code,
@@ -164,6 +197,7 @@ class AcadmessOAuthProvider(
                     "scopes": tx.scopes,
                     "redirect_explicit": tx.redirect_uri_provided_explicitly,
                 },
+                authorized_workspace_ids_json=ws_ids,
                 resource=tx.resource,
                 expires_at=expires_at,
                 used=False,
@@ -234,6 +268,7 @@ class AcadmessOAuthProvider(
             code_row.used = True
 
             user_id = uuid.UUID(authorization_code.subject)
+            ws_ids = list(getattr(code_row, "authorized_workspace_ids_json", None) or [])
             session.add(
                 OAuthTokenRow(
                     token_hash=hash_token(raw_access),
@@ -241,6 +276,7 @@ class AcadmessOAuthProvider(
                     client_id=client.client_id or "",
                     user_id=user_id,
                     scopes_json=list(authorization_code.scopes),
+                    authorized_workspace_ids_json=ws_ids,
                     resource=authorization_code.resource,
                     expires_at=expires_at,
                     revoked=False,
@@ -306,6 +342,7 @@ class AcadmessOAuthProvider(
             old_row.revoked = True
 
             next_scopes = scopes or list(old_row.scopes_json or [])
+            ws_ids = list(getattr(old_row, "authorized_workspace_ids_json", None) or [])
             session.add(
                 OAuthTokenRow(
                     token_hash=hash_token(raw_access),
@@ -313,6 +350,7 @@ class AcadmessOAuthProvider(
                     client_id=client.client_id or "",
                     user_id=old_row.user_id,
                     scopes_json=next_scopes,
+                    authorized_workspace_ids_json=ws_ids,
                     resource=old_row.resource,
                     expires_at=expires_at,
                     revoked=False,
@@ -351,6 +389,7 @@ class AcadmessOAuthProvider(
             if user is None or not user.is_active:
                 return None
 
+            ws_ids = list(getattr(row, "authorized_workspace_ids_json", None) or [])
             return AccessToken(
                 token=token,
                 client_id=row.client_id,
@@ -363,6 +402,7 @@ class AcadmessOAuthProvider(
                     "university": user.university,
                     "program": user.program,
                     "semester": user.current_semester,
+                    "workspace_ids": ws_ids,
                 },
             )
 

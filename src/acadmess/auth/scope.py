@@ -15,6 +15,7 @@ class AccessScope(BaseModel):
     university: str | None = None
     program: str | None = None
     semester: int | None = None
+    workspace_ids: frozenset[uuid.UUID] | None = None
     allowed_subject_ids: frozenset[uuid.UUID] | None = None
     include_unpublished: bool = False
 
@@ -32,14 +33,16 @@ class AccessScope(BaseModel):
         program: str | None,
         semester: int | None,
         allowed_subject_ids: set[uuid.UUID] | frozenset[uuid.UUID],
+        workspace_ids: set[uuid.UUID] | frozenset[uuid.UUID] | None = None,
     ) -> "AccessScope":
-        """Strictly scoped access bound to a student's active enrolled subjects."""
+        """Strictly scoped access bound to a user's authorized subjects and workspaces."""
         return cls(
             is_admin=False,
             user_id=user_id,
             university=university,
             program=program,
             semester=semester,
+            workspace_ids=frozenset(workspace_ids) if workspace_ids is not None else None,
             allowed_subject_ids=frozenset(allowed_subject_ids),
             include_unpublished=False,
         )

@@ -1,7 +1,8 @@
-"""Student OAuth 2.1 login & testing-mode semester/elective selector routes."""
+"""OAuth 2.1 login, testing-mode scope picker, and multi-workspace consent routes."""
 
 import html
 import json
+import time
 import uuid
 from typing import Annotated
 
@@ -11,8 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import ContainerDep
-from acadmess.auth.oauth_server import AcadmessOAuthProvider, decode_auth_tx
-from acadmess.db.models import SemesterCourse
+from acadmess.auth.oauth_server import (
+    AcadmessOAuthProvider,
+    PendingConsentTx,
+    decode_auth_tx,
+    decode_consent_tx,
+    encode_consent_tx,
+)
+from acadmess.db.models import SemesterCourse, Workspace, WorkspaceMembership
 
 router = APIRouter(tags=["oauth-login"])
 
@@ -130,13 +137,13 @@ def _render_oauth_login_html(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Authorize Acadmess — Student Login</title>
+  <title>Authorize Acadmess — Connect LLM</title>
   <style>
     body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background: #f6f7fb; color: #1b2432; margin: 0; display: grid; place-items: center;
       min-height: 100vh; padding: 20px; }}
-    .card {{ width: 100%; max-width: 440px; background: #fff; border: 1px solid #dde2ec;
-      border-radius: 10px; padding: 24px; }}
+    .card {{ width: 100%; max-width: 460px; background: #fff; border: 1px solid #dde2ec;
+      border-radius: 12px; padding: 24px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05); }}
     label {{ display: block; font-size: 0.85rem; font-weight: 600; margin: 10px 0 4px;
       color: #5a6578; }}
     input, select {{ width: 100%; box-sizing: border-box; padding: 9px 10px;
@@ -147,19 +154,89 @@ def _render_oauth_login_html(
 </head>
 <body>
   <div class="card">
-    <h2 style="margin-top:0;">Connect ChatGPT to Acadmess</h2>
+    <h2 style="margin-top:0;">Connect External AI to Acadmess</h2>
     <p style="color:#5a6578;font-size:0.9rem;">
-      Sign in to grant ChatGPT read-only access to your authorized semester courses.
+      Sign in to grant ChatGPT or Claude read-only MCP access to your authorized workspaces.
     </p>
     {err_html}
     <form method="post" action="/oauth/login">
       <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
-      <label>University Email</label>
-      <input type="email" name="email" required placeholder="student@university.edu" />
+      <label>Email</label>
+      <input type="email" name="email" required placeholder="learner@university.edu" />
       <label>Password</label>
       <input type="password" name="password" required minlength="6" />
       {scope_section}
-      <button type="submit">Authorize Access</button>
+      <button type="submit">Continue</button>
+    </form>
+  </div>
+</body>
+</html>"""
+
+
+def _render_workspace_consent_html(
+    *,
+    tx_token: str,
+    consent_token: str,
+    user_email: str,
+    workspaces: list[tuple[Workspace, WorkspaceMembership]],
+    error: str | None = None,
+) -> str:
+    err_html = (
+        f'<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;'
+        f'padding:10px 12px;border-radius:6px;margin-bottom:14px;">{html.escape(error)}</div>'
+        if error
+        else ""
+    )
+    items = ""
+    for ws, mem in workspaces:
+        scope_detail = (
+            f" ({mem.program or 'All programs'} · Sem {mem.current_semester})"
+            if ws.kind == "university" and mem.role == "student" and mem.current_semester
+            else ""
+        )
+        items += f"""
+        <label style="display:flex;align-items:flex-start;gap:10px;padding:10px;
+          border:1px solid #dde2ec;border-radius:8px;margin-top:8px;cursor:pointer;">
+          <input type="checkbox" name="workspace_ids" value="{ws.id}" checked
+            style="width:auto;margin-top:3px;" />
+          <span>
+            <strong>{html.escape(ws.name)}</strong><br />
+            <span style="font-size:0.8rem;color:#5a6578;">
+              {html.escape(ws.kind.title())} · Role:
+              {html.escape(mem.role)}{html.escape(scope_detail)}
+            </span>
+          </span>
+        </label>"""
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Choose Workspaces — Acadmess OAuth</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f6f7fb; color: #1b2432; margin: 0; display: grid; place-items: center;
+      min-height: 100vh; padding: 20px; }}
+    .card {{ width: 100%; max-width: 480px; background: #fff; border: 1px solid #dde2ec;
+      border-radius: 12px; padding: 24px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05); }}
+    button {{ margin-top: 16px; width: 100%; padding: 10px; border: 0; border-radius: 6px;
+      background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin-top:0;">Choose Workspaces to Share</h2>
+    <p style="color:#5a6578;font-size:0.9rem;">
+      Signed in as <strong>{html.escape(user_email)}</strong>. Select which workspaces this LLM
+      connection can read:
+    </p>
+    {err_html}
+    <form method="post" action="/oauth/login">
+      <input type="hidden" name="tx" value="{html.escape(tx_token)}" />
+      <input type="hidden" name="consent_token" value="{html.escape(consent_token)}" />
+      {items}
+      <button type="submit">Authorize Selected Workspaces</button>
     </form>
   </div>
 </body>
@@ -181,7 +258,7 @@ def oauth_login_page(
                 offerings=[],
                 error=(
                     "Invalid or expired OAuth session. "
-                    "Please restart authorization from ChatGPT."
+                    "Please restart authorization from ChatGPT or Claude."
                 ),
             ),
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -205,13 +282,15 @@ def oauth_login_submit(
     request: Request,
     container: ContainerDep,
     tx: Annotated[str, Form(...)],
-    email: Annotated[str, Form(...)],
-    password: Annotated[str, Form(...)],
+    email: Annotated[str | None, Form()] = None,
+    password: Annotated[str | None, Form()] = None,
     full_name: Annotated[str | None, Form()] = None,
     university: Annotated[str | None, Form()] = None,
     program: Annotated[str | None, Form()] = None,
     semester: Annotated[int | None, Form()] = None,
     elective_ids: Annotated[list[str] | None, Form()] = None,
+    consent_token: Annotated[str | None, Form()] = None,
+    workspace_ids: Annotated[list[str] | None, Form()] = None,
 ) -> HTMLResponse | RedirectResponse:
     provider = _get_oauth_provider(request)
     allow_self = (
@@ -225,12 +304,65 @@ def oauth_login_submit(
                 tx_token="",
                 allow_self_scope=False,
                 offerings=[],
-                error="Authorization request expired. Please retry from ChatGPT.",
+                error="Authorization request expired. Please retry from ChatGPT or Claude.",
             ),
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
+    # Step 2: Handle multi-workspace consent submission
+    if consent_token:
+        consent = decode_consent_tx(consent_token, container.settings.session_secret)
+        if consent is None or consent.tx_token != tx:
+            return HTMLResponse(
+                content=_render_oauth_login_html(
+                    tx_token=tx,
+                    allow_self_scope=allow_self,
+                    offerings=_load_offerings_catalog(container) if allow_self else [],
+                    error="Consent session expired. Please sign in again.",
+                ),
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user_uuid = uuid.UUID(consent.user_id)
+        with container.session_provider() as session:
+            user = container.user_service.get_by_id(session, user_uuid)
+            user_ws = container.workspace_service.list_user_workspaces(session, user_uuid)
+            allowed_ids = {ws.id for ws, _mem in user_ws}
+            selected_ids = [
+                uuid.UUID(raw)
+                for raw in (workspace_ids or [])
+                if raw and uuid.UUID(raw) in allowed_ids
+            ]
+            if not selected_ids:
+                return HTMLResponse(
+                    content=_render_workspace_consent_html(
+                        tx_token=tx,
+                        consent_token=consent_token,
+                        user_email=user.email if user else "",
+                        workspaces=user_ws,
+                        error="Select at least one workspace to authorize.",
+                    ),
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            redirect_url = provider.complete_login_authorization(
+                session,
+                tx_token=tx,
+                user_id=user_uuid,
+                authorized_workspace_ids=selected_ids,
+            )
+        return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+
     offerings = _load_offerings_catalog(container) if allow_self else []
+    if not email or not password:
+        return HTMLResponse(
+            content=_render_oauth_login_html(
+                tx_token=tx,
+                allow_self_scope=allow_self,
+                offerings=offerings,
+                error="Email and password are required.",
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
 
     with container.session_provider() as session:
         existing = container.user_service.get_by_email(session, email)
@@ -296,8 +428,31 @@ def oauth_login_submit(
                 elective_subject_ids=parsed_electives,
             )
 
+        user_ws = container.workspace_service.list_user_workspaces(session, user.id)
+        if len(user_ws) > 1:
+            c_token = encode_consent_tx(
+                PendingConsentTx(
+                    tx_token=tx,
+                    user_id=str(user.id),
+                    exp=int(time.time()) + 300,
+                ),
+                container.settings.session_secret,
+            )
+            return HTMLResponse(
+                content=_render_workspace_consent_html(
+                    tx_token=tx,
+                    consent_token=c_token,
+                    user_email=user.email,
+                    workspaces=user_ws,
+                )
+            )
+
+        authorized_ws = [user_ws[0][0].id] if len(user_ws) == 1 else None
         redirect_url = provider.complete_login_authorization(
-            session, tx_token=tx, user_id=user.id
+            session,
+            tx_token=tx,
+            user_id=user.id,
+            authorized_workspace_ids=authorized_ws,
         )
 
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)

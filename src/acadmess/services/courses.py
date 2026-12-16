@@ -1,5 +1,7 @@
 """Domain service for managing subjects, course units, and academic metadata."""
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +19,7 @@ class CourseService:
         code: str,
         name: str,
         university: str = "Default",
+        workspace_id: uuid.UUID | None = None,
         term: str | None = None,
         description: str | None = None,
         aliases: list[str] | None = None,
@@ -24,7 +27,10 @@ class CourseService:
         normalized_code = code.strip().upper()
         normalized_uni = university.strip() or "Default"
         existing = self.get_subject_by_code(
-            session, normalized_code, university=normalized_uni
+            session,
+            normalized_code,
+            university=None if workspace_id is not None else normalized_uni,
+            workspace_id=workspace_id,
         )
         if existing is not None:
             raise ValueError(
@@ -32,6 +38,7 @@ class CourseService:
             )
 
         subject = Subject(
+            workspace_id=workspace_id,
             university=normalized_uni,
             code=normalized_code,
             name=name.strip(),
@@ -50,11 +57,14 @@ class CourseService:
         code: str,
         *,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         scope: AccessScope | None = None,
     ) -> Subject | None:
         normalized_code = code.strip().upper()
         stmt = select(Subject).where(Subject.code == normalized_code)
-        if university is not None:
+        if workspace_id is not None:
+            stmt = stmt.where(Subject.workspace_id == workspace_id)
+        elif university is not None:
             stmt = stmt.where(Subject.university == university.strip())
         elif scope is not None and scope.university:
             stmt = stmt.where(Subject.university == scope.university)
@@ -77,11 +87,14 @@ class CourseService:
         *,
         term: str | None = None,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         scope: AccessScope | None = None,
     ) -> list[Subject]:
         stmt = select(Subject).order_by(Subject.university, Subject.code)
         if term:
             stmt = stmt.where(Subject.term == term)
+        if workspace_id is not None:
+            stmt = stmt.where(Subject.workspace_id == workspace_id)
         if university:
             stmt = stmt.where(Subject.university == university.strip())
         if scope is not None and not scope.is_admin:
@@ -100,23 +113,32 @@ class CourseService:
         subject_code: str,
         is_elective: bool = False,
         elective_group: str | None = None,
+        workspace_id: uuid.UUID | None = None,
     ) -> SemesterCourse:
         if not (1 <= semester <= 8):
             raise ValueError("semester must be between 1 and 8.")
         uni = university.strip()
         prog = program.strip()
-        subj = self.get_subject_by_code(session, subject_code, university=uni)
+        subj = self.get_subject_by_code(
+            session,
+            subject_code,
+            university=None if workspace_id is not None else uni,
+            workspace_id=workspace_id,
+        )
         if subj is None:
             raise ValueError(f"Subject {subject_code!r} at {uni!r} not found.")
 
-        existing = session.scalar(
-            select(SemesterCourse).where(
-                SemesterCourse.university == uni,
-                SemesterCourse.program == prog,
-                SemesterCourse.semester == semester,
-                SemesterCourse.subject_id == subj.id,
-            )
+        target_ws_id = workspace_id if workspace_id is not None else subj.workspace_id
+        existing_stmt = select(SemesterCourse).where(
+            SemesterCourse.program == prog,
+            SemesterCourse.semester == semester,
+            SemesterCourse.subject_id == subj.id,
         )
+        if target_ws_id is not None:
+            existing_stmt = existing_stmt.where(SemesterCourse.workspace_id == target_ws_id)
+        else:
+            existing_stmt = existing_stmt.where(SemesterCourse.university == uni)
+        existing = session.scalar(existing_stmt)
         if existing is not None:
             existing.is_elective = is_elective
             existing.elective_group = elective_group
@@ -124,7 +146,8 @@ class CourseService:
             return existing
 
         offering = SemesterCourse(
-            university=uni,
+            workspace_id=target_ws_id,
+            university=subj.university or uni,
             program=prog,
             semester=semester,
             subject_id=subj.id,
@@ -142,12 +165,15 @@ class CourseService:
         university: str | None = None,
         program: str | None = None,
         semester: int | None = None,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[SemesterCourse]:
         stmt = select(SemesterCourse).order_by(
             SemesterCourse.university,
             SemesterCourse.program,
             SemesterCourse.semester,
         )
+        if workspace_id is not None:
+            stmt = stmt.where(SemesterCourse.workspace_id == workspace_id)
         if university:
             stmt = stmt.where(SemesterCourse.university == university.strip())
         if program:
@@ -200,9 +226,13 @@ class CourseService:
         title: str,
         summary: str | None = None,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
     ) -> CourseUnit:
         subject = self.get_subject_by_code(
-            session, subject_code, university=university
+            session,
+            subject_code,
+            university=None if workspace_id is not None else university,
+            workspace_id=workspace_id,
         )
         if subject is None:
             raise ValueError(f"Subject {subject_code!r} not found.")

@@ -35,8 +35,12 @@ def build_http_scope_resolver(
         access_token = get_access_token()
         if access_token is not None and access_token.subject:
             user_uuid = uuid.UUID(access_token.subject)
+            raw_ws = (access_token.claims or {}).get("workspace_ids") or []
+            ws_filter = [uuid.UUID(str(w)) for w in raw_ws] if raw_ws else None
             with session_provider() as session:
-                return AccessPolicy.resolve_scope_for_user(session, user_uuid)
+                return AccessPolicy.resolve_scope_for_user(
+                    session, user_uuid, workspace_ids=ws_filter
+                )
 
         if not settings.org_mode:
             return AccessScope.owner_unrestricted()
