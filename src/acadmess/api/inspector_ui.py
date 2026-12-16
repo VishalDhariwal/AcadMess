@@ -734,11 +734,34 @@ async function removeOffering(id, code, sem) {{
   else {{ alert(await res.text()); }}
 }}
 
+async function pollIngestionJob(jobId, statusEl, onDone) {{
+  for (let i = 0; i < 300; i++) {{
+    const r = await fetch('/api/jobs/' + jobId);
+    if (!r.ok) {{
+      statusEl.textContent = 'Job check failed: ' + (await r.text());
+      return;
+    }}
+    const j = await r.json();
+    statusEl.textContent = 'Status: ' + j.status + ' (' + j.stage + ')...';
+    if (j.status === 'completed') {{
+      onDone(j);
+      return;
+    }}
+    if (j.status === 'failed') {{
+      statusEl.textContent = 'Failed: ' + (j.error_message || 'Unknown error');
+      return;
+    }}
+    await new Promise(res => setTimeout(res, 1000));
+  }}
+  statusEl.textContent = 'Still processing in background; refresh shortly.';
+}}
+
 document.getElementById('upload-form').addEventListener('submit', async (e) => {{
   e.preventDefault();
   const statusEl = document.getElementById('upload-status');
-  statusEl.textContent = 'Ingesting...';
+  statusEl.textContent = 'Uploading & queuing...';
   const fd = new FormData(e.target);
+  fd.set('async_mode', 'true');
   const parentId = fd.get('parent_document_id');
   if (!parentId) {{
     fd.delete('parent_document_id');
@@ -752,7 +775,12 @@ document.getElementById('upload-form').addEventListener('submit', async (e) => {
     fd.set('university', sel.selectedOptions[0].dataset.uni);
   }}
   const res = await fetch('/api/documents/upload', {{ method: 'POST', body: fd }});
-  if (res.ok) {{
+  if (res.status === 202) {{
+    const job = await res.json();
+    await pollIngestionJob(job.job_id, statusEl, (done) => {{
+      window.location.href = '/ui/documents/' + done.document_id;
+    }});
+  }} else if (res.ok) {{
     const data = await res.json();
     window.location.href = '/ui/documents/' + data.document_id;
   }} else {{
@@ -1024,11 +1052,30 @@ document.getElementById('publish-btn').addEventListener('click', async () => {{
   else {{ alert(await res.text()); }}
 }});
 
+async function pollJob(jobId, statusEl, onDone) {{
+  for (let i = 0; i < 300; i++) {{
+    const r = await fetch('/api/jobs/' + jobId);
+    if (!r.ok) {{ statusEl.textContent = await r.text(); return; }}
+    const j = await r.json();
+    statusEl.textContent = 'Status: ' + j.status + ' (' + j.stage + ')...';
+    if (j.status === 'completed') {{ onDone(j); return; }}
+    if (j.status === 'failed') {{
+      statusEl.textContent = 'Failed: ' + (j.error_message || 'Unknown error');
+      return;
+    }}
+    await new Promise(res => setTimeout(res, 1000));
+  }}
+}}
+
 document.getElementById('reprocess-btn').addEventListener('click', async () => {{
   const btn = document.getElementById('reprocess-btn');
-  btn.textContent = 'Reprocessing...';
-  const res = await fetch('/api/documents/{doc.id}/reprocess', {{ method: 'POST' }});
-  if (res.ok) {{ location.reload(); }}
+  btn.textContent = 'Queuing...';
+  const url = '/api/documents/{doc.id}/reprocess?async_mode=true';
+  const res = await fetch(url, {{ method: 'POST' }});
+  if (res.status === 202) {{
+    const job = await res.json();
+    await pollJob(job.job_id, btn, () => location.reload());
+  }} else if (res.ok) {{ location.reload(); }}
   else {{ btn.textContent = 'Failed'; alert(await res.text()); }}
 }});
 
@@ -1042,10 +1089,16 @@ document.getElementById('delete-doc-btn').addEventListener('click', async () => 
 document.getElementById('new-version-form').addEventListener('submit', async (e) => {{
   e.preventDefault();
   const msg = document.getElementById('new-version-status');
-  msg.textContent = 'Processing new Draft version...';
+  msg.textContent = 'Uploading Draft version...';
   const fd = new FormData(e.target);
+  fd.set('async_mode', 'true');
   const res = await fetch('/api/documents/{doc.id}/versions', {{ method: 'POST', body: fd }});
-  if (res.ok) {{
+  if (res.status === 202) {{
+    const job = await res.json();
+    await pollJob(job.job_id, msg, (done) => {{
+      window.location.href = '/ui/documents/' + done.document_id;
+    }});
+  }} else if (res.ok) {{
     const data = await res.json();
     window.location.href = '/ui/documents/' + data.document_id;
   }} else {{

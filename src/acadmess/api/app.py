@@ -83,12 +83,22 @@ def create_app(
 
         @asynccontextmanager
         async def _lifespan(_app: FastAPI):
-            async with mcp_server.session_manager.run():
-                yield
+            try:
+                async with mcp_server.session_manager.run():
+                    yield
+            finally:
+                active_container.shutdown_worker()
 
         app = FastAPI(title="Acadmess API", version="0.1.0", lifespan=_lifespan)
     else:
-        app = FastAPI(title="Acadmess API", version="0.1.0")
+        @asynccontextmanager
+        async def _lifespan(_app: FastAPI):
+            try:
+                yield
+            finally:
+                active_container.shutdown_worker()
+
+        app = FastAPI(title="Acadmess API", version="0.1.0", lifespan=_lifespan)
 
     app.state.container = active_container
     app.state.oauth_provider = oauth_provider

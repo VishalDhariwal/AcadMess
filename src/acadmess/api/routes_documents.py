@@ -6,13 +6,23 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import AdminApiDep
-from acadmess.api.schemas import AssetOut, AssetUpdate, DocumentOut, DocumentUpdate
-from acadmess.db.models import Document, Page, Subject, VisualAsset
-from acadmess.ingestion.pipeline import IngestionResult
+from acadmess.api.schemas import (
+    AssetOut,
+    AssetUpdate,
+    DocumentOut,
+    DocumentUpdate,
+    IngestionJobOut,
+)
+from acadmess.db.models import Document, IngestionJob, Page, Subject, VisualAsset
+from acadmess.ingestion.pipeline import IngestionResult, sha256_file
+from acadmess.ingestion.worker import QueuedIngestionTask
+from acadmess.services.workspaces import QuotaExceededError
+from acadmess.storage.base import document_source_key
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -34,8 +44,194 @@ def _doc_to_out(doc: Document) -> DocumentOut:
         version_group_id=getattr(doc, "version_group_id", None) or doc.id,
         version_number=getattr(doc, "version_number", None) or 1,
         previous_version_id=getattr(doc, "previous_version_id", None),
+        file_size_bytes=getattr(doc, "file_size_bytes", 0) or 0,
         metadata_json=doc.metadata_json,
         created_at=doc.created_at,
+    )
+
+
+def _job_to_out(job: IngestionJob, doc: Document | None = None) -> IngestionJobOut:
+    return IngestionJobOut(
+        job_id=job.id,
+        document_id=job.document_id,
+        status=job.status,
+        stage=job.stage,
+        error_message=job.error_message,
+        stats_json=job.stats_json or {},
+        started_at=job.started_at,
+        finished_at=job.finished_at,
+        created_at=job.created_at,
+        total_pages=(doc.total_pages or 0) if doc is not None else 0,
+        ingestion_status=doc.ingestion_status if doc is not None else job.status,
+        title=doc.title if doc is not None else None,
+    )
+
+
+def _enforce_upload_quota(container, session, subject: Subject | None, incoming_bytes: int) -> None:
+    max_file_bytes = container.settings.max_upload_mb * 1024 * 1024
+    if incoming_bytes > max_file_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"File exceeds max upload size of {container.settings.max_upload_mb} MB.",
+        )
+    ws_id = getattr(subject, "workspace_id", None) if subject is not None else None
+    if ws_id is not None:
+        try:
+            container.workspace_service.check_upload_quota(
+                session, ws_id, incoming_bytes=incoming_bytes, settings=container.settings
+            )
+        except QuotaExceededError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+            ) from exc
+
+
+def _enqueue_upload_job(
+    container,
+    *,
+    filename: str,
+    payload: bytes,
+    subject_code: str,
+    university: str | None,
+    unit_order: int | None,
+    doc_type: str,
+    doc_order: int,
+    title: str | None,
+    is_published: bool,
+    parent_document_id: uuid.UUID | None,
+    render_pages: bool,
+    embed: bool,
+    force: bool,
+) -> JSONResponse:
+    storage = container.get_storage()
+    ext = Path(filename).suffix.lower()
+    with tempfile.TemporaryDirectory(prefix="acadmess_stage_") as tmp_dir:
+        staged = Path(tmp_dir) / filename
+        staged.write_bytes(payload)
+        file_hash = sha256_file(staged)
+
+    mime_map = {
+        ".pdf": "application/pdf",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+
+    task: QueuedIngestionTask
+    job_out: IngestionJobOut
+    with container.session_provider() as session:
+        parent_doc: Document | None = None
+        if parent_document_id is not None:
+            parent_doc = session.scalar(
+                select(Document).where(Document.id == parent_document_id)
+            )
+            if parent_doc is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Parent document {parent_document_id} not found.",
+                )
+            subject = parent_doc.subject
+        else:
+            subject = container.course_service.get_subject_by_code(
+                session, subject_code, university=university
+            )
+            if subject is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Subject {subject_code!r} not found.",
+                )
+
+        unit = None
+        if unit_order is not None:
+            unit = container.course_service.get_unit_by_order(
+                session, subject_id=subject.id, unit_order=unit_order
+            )
+            if unit is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Unit order {unit_order} not found for subject {subject.code}.",
+                )
+
+        _enforce_upload_quota(container, session, subject, len(payload))
+
+        doc_id = uuid.uuid4()
+        version_group_id = doc_id
+        version_number = 1
+        previous_version_id: uuid.UUID | None = None
+        effective_published = is_published
+        if parent_doc is not None:
+            version_group_id = parent_doc.version_group_id or parent_doc.id
+            if parent_doc.version_group_id is None:
+                parent_doc.version_group_id = version_group_id
+            versions = list(
+                session.scalars(
+                    select(Document)
+                    .where(Document.version_group_id == version_group_id)
+                    .order_by(Document.version_number.desc())
+                ).all()
+            )
+            latest = versions[0] if versions else parent_doc
+            version_number = (latest.version_number if latest else 1) + 1
+            previous_version_id = latest.id if latest else parent_doc.id
+            effective_published = False
+
+        src_key = document_source_key(str(subject.id), str(doc_id), filename)
+        storage.save_bytes(src_key, payload)
+
+        doc = Document(
+            id=doc_id,
+            workspace_id=getattr(subject, "workspace_id", None),
+            subject_id=subject.id,
+            unit_id=unit.id if unit else (parent_doc.unit_id if parent_doc else None),
+            version_group_id=version_group_id,
+            version_number=version_number,
+            previous_version_id=previous_version_id,
+            doc_order=doc_order if (parent_doc is None or doc_order != 0) else parent_doc.doc_order,
+            title=title or (parent_doc.title if parent_doc else Path(filename).stem),
+            doc_type=doc_type or (parent_doc.doc_type if parent_doc else "slides"),
+            source_filename=filename,
+            source_mime_type=mime_map.get(ext, "application/octet-stream"),
+            file_sha256=file_hash,
+            file_size_bytes=len(payload),
+            source_storage_key=src_key,
+            total_pages=0,
+            ingestion_status="queued",
+            ingestion_version="v1",
+            is_published=effective_published,
+        )
+        session.add(doc)
+        session.flush()
+
+        job = IngestionJob(
+            document_id=doc.id,
+            status="queued",
+            stage="queued",
+        )
+        session.add(job)
+        session.flush()
+
+        task = QueuedIngestionTask(
+            job_id=job.id,
+            document_id=doc.id,
+            subject_code=subject.code,
+            university=subject.university,
+            unit_order=unit_order,
+            doc_type=doc.doc_type,
+            doc_order=doc.doc_order,
+            title=doc.title,
+            is_published=doc.is_published,
+            parent_document_id=parent_document_id,
+            source_storage_key=src_key,
+            source_filename=filename,
+            render_pages=render_pages,
+            embed=embed,
+            force=force,
+        )
+        job_out = _job_to_out(job, doc)
+
+    container.get_ingestion_worker().submit(task)
+    return JSONResponse(
+        content=job_out.model_dump(mode="json"),
+        status_code=status.HTTP_202_ACCEPTED,
     )
 
 
@@ -98,7 +294,7 @@ def list_documents(
 
 @router.post(
     "/documents/upload",
-    response_model=IngestionResult,
+    response_model=IngestionResult | IngestionJobOut,
     status_code=status.HTTP_201_CREATED,
 )
 def upload_document(
@@ -112,25 +308,39 @@ def upload_document(
     title: Annotated[str | None, Form()] = None,
     is_published: Annotated[bool, Form()] = True,
     parent_document_id: Annotated[uuid.UUID | None, Form()] = None,
+    async_mode: Annotated[bool, Form()] = False,
     render_pages: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
-) -> IngestionResult:
-    filename = Path(file.filename or "upload").name
-    ext = Path(filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported file extension {ext!r}. Allowed: .pdf, .pptx, .docx.",
+) -> IngestionResult | JSONResponse:
+    filename, payload = _read_validated_upload(file)
+    if async_mode:
+        return _enqueue_upload_job(
+            container,
+            filename=filename,
+            payload=payload,
+            subject_code=subject_code,
+            university=university,
+            unit_order=unit_order,
+            doc_type=doc_type,
+            doc_order=doc_order,
+            title=title,
+            is_published=is_published,
+            parent_document_id=parent_document_id,
+            render_pages=render_pages,
+            embed=embed,
+            force=force,
         )
 
-    payload = file.file.read()
     service = container.get_ingestion_service(with_embeddings=embed)
-
     with tempfile.TemporaryDirectory(prefix="acadmess_upload_") as tmp_dir:
         staged = Path(tmp_dir) / filename
         staged.write_bytes(payload)
         with container.session_provider() as session:
+            subj = container.course_service.get_subject_by_code(
+                session, subject_code, university=university
+            )
+            _enforce_upload_quota(container, session, subj, len(payload))
             try:
                 return service.ingest_file(
                     session,
@@ -147,6 +357,10 @@ def upload_document(
                     embed=embed,
                     force=force,
                 )
+            except QuotaExceededError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+                ) from exc
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -155,7 +369,7 @@ def upload_document(
 
 @router.post(
     "/documents/{document_id}/versions",
-    response_model=IngestionResult,
+    response_model=IngestionResult | IngestionJobOut,
     status_code=status.HTTP_201_CREATED,
 )
 def upload_document_version(
@@ -163,14 +377,32 @@ def upload_document_version(
     container: AdminApiDep,
     file: Annotated[UploadFile, File(...)],
     title: Annotated[str | None, Form()] = None,
+    async_mode: Annotated[bool, Form()] = False,
     render_pages: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
-) -> IngestionResult:
+) -> IngestionResult | JSONResponse:
     """Upload a new Draft version of an existing document without touching the live version."""
     filename, payload = _read_validated_upload(file)
-    service = container.get_ingestion_service(with_embeddings=embed)
+    if async_mode:
+        return _enqueue_upload_job(
+            container,
+            filename=filename,
+            payload=payload,
+            subject_code="",
+            university=None,
+            unit_order=None,
+            doc_type="",
+            doc_order=0,
+            title=title,
+            is_published=False,
+            parent_document_id=document_id,
+            render_pages=render_pages,
+            embed=embed,
+            force=force,
+        )
 
+    service = container.get_ingestion_service(with_embeddings=embed)
     with tempfile.TemporaryDirectory(prefix="acadmess_version_") as tmp_dir:
         staged = Path(tmp_dir) / filename
         staged.write_bytes(payload)
@@ -181,6 +413,7 @@ def upload_document_version(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Document {document_id} not found.",
                 )
+            _enforce_upload_quota(container, session, parent_doc.subject, len(payload))
             try:
                 return service.ingest_file(
                     session,
@@ -196,6 +429,10 @@ def upload_document_version(
                     embed=embed,
                     force=force,
                 )
+            except QuotaExceededError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+                ) from exc
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -308,13 +545,17 @@ def delete_document(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/documents/{document_id}/reprocess", response_model=IngestionResult)
+@router.post(
+    "/documents/{document_id}/reprocess",
+    response_model=IngestionResult | IngestionJobOut,
+)
 def reprocess_document(
     document_id: uuid.UUID,
     container: AdminApiDep,
     render_pages: bool = True,
     embed: bool = True,
-) -> IngestionResult:
+    async_mode: bool = False,
+) -> IngestionResult | JSONResponse:
     storage = container.get_storage()
     service = container.get_ingestion_service(with_embeddings=embed)
     with container.session_provider() as session:
@@ -328,13 +569,52 @@ def reprocess_document(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Document {document_id} not found.",
             )
-        source_bytes = storage.read_bytes(doc.source_storage_key)
         subj_code = doc.subject.code
+        uni = doc.subject.university
         unit_order = doc.unit.unit_order if doc.unit else None
         doc_type = doc.doc_type
         doc_order = doc.doc_order
         title = doc.title
         filename = doc.source_filename
+        src_key = doc.source_storage_key
+        is_pub = getattr(doc, "is_published", True)
+
+        if async_mode:
+            doc.ingestion_status = "queued"
+            job = IngestionJob(
+                document_id=doc.id,
+                status="queued",
+                stage="queued",
+            )
+            session.add(job)
+            session.flush()
+            task = QueuedIngestionTask(
+                job_id=job.id,
+                document_id=doc.id,
+                subject_code=subj_code,
+                university=uni,
+                unit_order=unit_order,
+                doc_type=doc_type,
+                doc_order=doc_order,
+                title=title,
+                is_published=is_pub,
+                parent_document_id=None,
+                source_storage_key=src_key,
+                source_filename=filename,
+                render_pages=render_pages,
+                embed=embed,
+                force=True,
+            )
+            job_out = _job_to_out(job, doc)
+        else:
+            source_bytes = storage.read_bytes(src_key)
+
+    if async_mode:
+        container.get_ingestion_worker().submit(task)
+        return JSONResponse(
+            content=job_out.model_dump(mode="json"),
+            status_code=status.HTTP_202_ACCEPTED,
+        )
 
     with tempfile.TemporaryDirectory(prefix="acadmess_reprocess_") as tmp_dir:
         staged = Path(tmp_dir) / filename
@@ -344,14 +624,56 @@ def reprocess_document(
                 session,
                 staged,
                 subject_code=subj_code,
+                university=uni,
                 unit_order=unit_order,
                 doc_type=doc_type,
                 doc_order=doc_order,
                 title=title,
+                is_published=is_pub,
                 render_pages=render_pages,
                 embed=embed,
                 force=True,
             )
+
+
+@router.get("/jobs", response_model=list[IngestionJobOut])
+def list_ingestion_jobs(
+    container: AdminApiDep,
+    limit: int = 20,
+    document_id: uuid.UUID | None = None,
+) -> list[IngestionJobOut]:
+    """List recent background ingestion jobs."""
+    with container.session_provider() as session:
+        stmt = (
+            select(IngestionJob)
+            .options(selectinload(IngestionJob.document))
+            .order_by(IngestionJob.created_at.desc())
+            .limit(max(1, min(limit, 100)))
+        )
+        if document_id is not None:
+            stmt = stmt.where(IngestionJob.document_id == document_id)
+        jobs = session.scalars(stmt).all()
+        return [_job_to_out(j, getattr(j, "document", None)) for j in jobs]
+
+
+@router.get("/jobs/{job_id}", response_model=IngestionJobOut)
+def get_ingestion_job(
+    job_id: uuid.UUID,
+    container: AdminApiDep,
+) -> IngestionJobOut:
+    """Return status and progress stage for a single IngestionJob."""
+    with container.session_provider() as session:
+        job = session.scalar(
+            select(IngestionJob)
+            .options(selectinload(IngestionJob.document))
+            .where(IngestionJob.id == job_id)
+        )
+        if job is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"IngestionJob {job_id} not found.",
+            )
+        return _job_to_out(job, getattr(job, "document", None))
 
 
 @router.get("/pages/{page_id}/image")

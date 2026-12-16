@@ -88,8 +88,24 @@ class DocumentOut(BaseModel):
     version_group_id: uuid.UUID | None = None
     version_number: int = 1
     previous_version_id: uuid.UUID | None = None
+    file_size_bytes: int = 0
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
+
+
+class IngestionJobOut(BaseModel):
+    job_id: uuid.UUID
+    document_id: uuid.UUID
+    status: str
+    stage: str
+    error_message: str | None = None
+    stats_json: dict[str, Any] = Field(default_factory=dict)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime | None = None
+    total_pages: int = 0
+    ingestion_status: str = "queued"
+    title: str | None = None
 
 
 class AssetUpdate(BaseModel):

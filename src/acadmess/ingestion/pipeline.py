@@ -111,6 +111,8 @@ class IngestionService:
         title: str | None = None,
         is_published: bool = True,
         parent_document_id: uuid.UUID | None = None,
+        existing_document_id: uuid.UUID | None = None,
+        existing_job_id: uuid.UUID | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
         embed: bool = True,
@@ -157,7 +159,17 @@ class IngestionService:
         previous_version_id: uuid.UUID | None = None
         effective_published = is_published
 
-        if parent_doc is not None:
+        if existing_document_id is not None:
+            existing_doc = session.scalar(
+                select(Document).where(Document.id == existing_document_id)
+            )
+            if existing_doc is None:
+                raise ValueError(f"Queued document {existing_document_id} not found.")
+            version_group_id = existing_doc.version_group_id or existing_doc.id
+            version_number = getattr(existing_doc, "version_number", 1) or 1
+            previous_version_id = getattr(existing_doc, "previous_version_id", None)
+            effective_published = existing_doc.is_published
+        elif parent_doc is not None:
             version_group_id = parent_doc.version_group_id or parent_doc.id
             if parent_doc.version_group_id is None:
                 parent_doc.version_group_id = version_group_id
@@ -291,13 +303,23 @@ class IngestionService:
             doc.pages.clear()
             session.flush()
 
-        job = IngestionJob(
-            document_id=doc.id,
-            status="running",
-            stage="parsing",
-            started_at=datetime.now(UTC),
-        )
-        session.add(job)
+        job = None
+        if existing_job_id is not None:
+            job = session.scalar(
+                select(IngestionJob).where(IngestionJob.id == existing_job_id)
+            )
+        if job is None:
+            job = IngestionJob(
+                document_id=doc.id,
+                status="running",
+                stage="parsing",
+                started_at=datetime.now(UTC),
+            )
+            session.add(job)
+        else:
+            job.status = "running"
+            job.stage = "parsing"
+            job.started_at = job.started_at or datetime.now(UTC)
         session.flush()
 
         try:

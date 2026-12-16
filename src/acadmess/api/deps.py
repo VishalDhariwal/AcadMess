@@ -17,6 +17,7 @@ from acadmess.db.models import User
 from acadmess.db.session import session_scope
 from acadmess.ingestion.factory import build_ingestion_service
 from acadmess.ingestion.pipeline import IngestionService
+from acadmess.ingestion.worker import IngestionWorker
 from acadmess.providers.embeddings import EmbeddingProvider, build_embedding_provider
 from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.factory import build_retrieval_service
@@ -40,6 +41,7 @@ class ApiContainer:
     workspace_service: WorkspaceService = field(default_factory=WorkspaceService)
     context_service: ContextService = field(default_factory=ContextService)
     ingestion_service: IngestionService | None = None
+    ingestion_worker: IngestionWorker | None = None
     embedding_provider: EmbeddingProvider | None = None
     retrieval_service: RetrievalService | None = None
 
@@ -52,6 +54,23 @@ class ApiContainer:
         if self.ingestion_service is not None:
             return self.ingestion_service
         return build_ingestion_service(self.settings, with_embeddings=with_embeddings)
+
+    def get_ingestion_worker(self) -> IngestionWorker:
+        if self.ingestion_worker is None:
+            self.ingestion_worker = IngestionWorker(
+                session_provider=self.session_provider,
+                storage=self.get_storage(),
+                ingestion_service_factory=lambda embed: self.get_ingestion_service(
+                    with_embeddings=embed
+                ),
+                settings=self.settings,
+                workspace_service=self.workspace_service,
+            )
+        return self.ingestion_worker
+
+    def shutdown_worker(self) -> None:
+        if self.ingestion_worker is not None:
+            self.ingestion_worker.shutdown(wait=True)
 
     def get_embedding_provider(self) -> EmbeddingProvider:
         if self.embedding_provider is None:
