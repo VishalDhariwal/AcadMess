@@ -6,6 +6,7 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Computed,
     DateTime,
@@ -26,13 +27,111 @@ from acadmess.db.base import Base, TimestampMixin
 DEFAULT_EMBEDDING_DIM = 768
 
 
+class Workspace(TimestampMixin, Base):
+    """Isolated personal or university tenant workspace."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default="personal", nullable=False)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    max_storage_bytes: Mapped[int] = mapped_column(
+        BigInteger,
+        default=100 * 1024 * 1024,
+        server_default=text("104857600"),
+        nullable=False,
+    )
+    max_documents: Mapped[int] = mapped_column(
+        Integer, default=25, server_default=text("25"), nullable=False
+    )
+    max_pages: Mapped[int] = mapped_column(
+        Integer, default=1000, server_default=text("1000"), nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+
+    memberships: Mapped[list["WorkspaceMembership"]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+    subjects: Mapped[list["Subject"]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+    invite_codes: Mapped[list["WorkspaceInviteCode"]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+
+
+class WorkspaceMembership(TimestampMixin, Base):
+    """Membership linking a user to a workspace with role and optional academic scope."""
+
+    __tablename__ = "workspace_memberships"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_user_membership"),
+        Index("ix_workspace_memberships_user", "user_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
+    program: Mapped[str | None] = mapped_column(String(128))
+    current_semester: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+
+    workspace: Mapped["Workspace"] = relationship(back_populates="memberships")
+    user: Mapped["User"] = relationship(back_populates="memberships")
+
+
+class WorkspaceInviteCode(TimestampMixin, Base):
+    """Admin-issued invite code allowing students to join a university workspace."""
+
+    __tablename__ = "workspace_invite_codes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
+    program: Mapped[str] = mapped_column(String(128), nullable=False)
+    semester: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_uses: Mapped[int | None] = mapped_column(Integer)
+    used_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+    workspace: Mapped["Workspace"] = relationship(back_populates="invite_codes")
+
+
 class Subject(TimestampMixin, Base):
     """Academic course or subject (e.g., CS401 - Natural Language Processing)."""
 
     __tablename__ = "subjects"
-    __table_args__ = (UniqueConstraint("university", "code", name="uq_subject_uni_code"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "code", name="uq_subject_workspace_code"),
+        Index("ix_subjects_workspace", "workspace_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
     university: Mapped[str] = mapped_column(
         String(128), default="Default", server_default="Default", nullable=False
     )
@@ -43,6 +142,7 @@ class Subject(TimestampMixin, Base):
     aliases: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
     syllabus_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
 
+    workspace: Mapped["Workspace | None"] = relationship(back_populates="subjects")
     units: Mapped[list["CourseUnit"]] = relationship(
         back_populates="subject", cascade="all, delete-orphan", order_by="CourseUnit.unit_order"
     )
@@ -53,6 +153,9 @@ class Subject(TimestampMixin, Base):
         back_populates="subject", cascade="all, delete-orphan"
     )
     enrollments: Mapped[list["Enrollment"]] = relationship(
+        back_populates="subject", cascade="all, delete-orphan"
+    )
+    instructors: Mapped[list["SubjectInstructor"]] = relationship(
         back_populates="subject", cascade="all, delete-orphan"
     )
 
@@ -83,9 +186,13 @@ class Document(TimestampMixin, Base):
         Index("ix_documents_subject_sha", "subject_id", "file_sha256"),
         Index("ix_documents_subject_order", "subject_id", "doc_order"),
         Index("ix_documents_version_group", "version_group_id", "version_number"),
+        Index("ix_documents_workspace", "workspace_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
     subject_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
     )
@@ -105,6 +212,9 @@ class Document(TimestampMixin, Base):
     source_filename: Mapped[str] = mapped_column(String(512), nullable=False)
     source_mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
     file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default=text("0"), nullable=False
+    )
     source_storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     total_pages: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     ingestion_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
@@ -358,6 +468,32 @@ class User(TimestampMixin, Base):
     enrollments: Mapped[list["Enrollment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    memberships: Mapped[list["WorkspaceMembership"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    instructed_subjects: Mapped[list["SubjectInstructor"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class SubjectInstructor(TimestampMixin, Base):
+    """Maps approved faculty/teacher users to subjects they manage in a workspace."""
+
+    __tablename__ = "subject_instructors"
+    __table_args__ = (
+        UniqueConstraint("subject_id", "user_id", name="uq_subject_instructor"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+
+    subject: Mapped["Subject"] = relationship(back_populates="instructors")
+    user: Mapped["User"] = relationship(back_populates="instructed_subjects")
 
 
 class SemesterCourse(TimestampMixin, Base):
@@ -376,6 +512,9 @@ class SemesterCourse(TimestampMixin, Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
     university: Mapped[str] = mapped_column(String(128), nullable=False)
     program: Mapped[str] = mapped_column(String(128), nullable=False)
     semester: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -438,6 +577,9 @@ class OAuthCode(TimestampMixin, Base):
     code_challenge: Mapped[str] = mapped_column(String(255), nullable=False)
     redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
     scopes_json: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    authorized_workspace_ids_json: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
     resource: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used: Mapped[bool] = mapped_column(
@@ -459,6 +601,9 @@ class OAuthToken(TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     scopes_json: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    authorized_workspace_ids_json: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
     resource: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked: Mapped[bool] = mapped_column(

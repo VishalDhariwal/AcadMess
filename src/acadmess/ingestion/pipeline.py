@@ -247,12 +247,15 @@ class IngestionService:
             version_group_id = (
                 existing_doc.version_group_id or doc_id if existing_doc is not None else doc_id
             )
+        raw_bytes = file_path.read_bytes()
+        file_size = len(raw_bytes)
         src_key = document_source_key(str(subject.id), str(doc_id), file_path.name)
-        self.storage.save_bytes(src_key, file_path.read_bytes())
+        self.storage.save_bytes(src_key, raw_bytes)
 
         if existing_doc is None:
             doc = Document(
                 id=doc_id,
+                workspace_id=getattr(subject, "workspace_id", None),
                 subject_id=subject.id,
                 unit_id=effective_unit_id,
                 version_group_id=version_group_id,
@@ -264,6 +267,7 @@ class IngestionService:
                 source_filename=file_path.name,
                 source_mime_type=self._guess_mime(ext),
                 file_sha256=file_hash,
+                file_size_bytes=file_size,
                 source_storage_key=src_key,
                 ingestion_status="processing",
                 ingestion_version=self.INGESTION_VERSION,
@@ -273,10 +277,12 @@ class IngestionService:
             session.flush()
         else:
             doc = existing_doc
+            doc.workspace_id = getattr(subject, "workspace_id", None) or doc.workspace_id
             doc.unit_id = effective_unit_id if effective_unit_id is not None else doc.unit_id
             doc.doc_order = effective_doc_order or doc.doc_order
             doc.title = doc_title
             doc.doc_type = effective_doc_type
+            doc.file_size_bytes = file_size
             doc.source_storage_key = src_key
             doc.ingestion_status = "processing"
             doc.ingestion_version = self.INGESTION_VERSION

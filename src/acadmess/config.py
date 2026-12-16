@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     api_bearer_token: str | None = None
     protect_ui: bool = False
 
+    # Workspace quotas & async ingestion defaults (Phases 12-16)
+    default_personal_max_storage_bytes: int = 100 * 1024 * 1024
+    default_personal_max_documents: int = 25
+    default_personal_max_pages: int = 1000
+    default_university_max_storage_bytes: int = 10 * 1024 * 1024 * 1024
+    default_university_max_documents: int = 2000
+    default_university_max_pages: int = 100000
+    max_upload_mb: int = 25
+    ingestion_workers: int = 1
+    storage_backend: Literal["local", "azure_blob"] = "local"
+
     @model_validator(mode="after")
     def _validate_production_security(self) -> "Settings":
         """Fail closed if insecure dev toggles are enabled in production."""

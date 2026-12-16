@@ -1,5 +1,7 @@
 """Domain service for managing subjects, course units, and academic metadata."""
 
+import uuid
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +19,7 @@ class CourseService:
         code: str,
         name: str,
         university: str = "Default",
+        workspace_id: uuid.UUID | None = None,
         term: str | None = None,
         description: str | None = None,
         aliases: list[str] | None = None,
@@ -24,7 +27,10 @@ class CourseService:
         normalized_code = code.strip().upper()
         normalized_uni = university.strip() or "Default"
         existing = self.get_subject_by_code(
-            session, normalized_code, university=normalized_uni
+            session,
+            normalized_code,
+            university=None if workspace_id is not None else normalized_uni,
+            workspace_id=workspace_id,
         )
         if existing is not None:
             raise ValueError(
@@ -32,6 +38,7 @@ class CourseService:
             )
 
         subject = Subject(
+            workspace_id=workspace_id,
             university=normalized_uni,
             code=normalized_code,
             name=name.strip(),
@@ -50,11 +57,14 @@ class CourseService:
         code: str,
         *,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         scope: AccessScope | None = None,
     ) -> Subject | None:
         normalized_code = code.strip().upper()
         stmt = select(Subject).where(Subject.code == normalized_code)
-        if university is not None:
+        if workspace_id is not None:
+            stmt = stmt.where(Subject.workspace_id == workspace_id)
+        elif university is not None:
             stmt = stmt.where(Subject.university == university.strip())
         elif scope is not None and scope.university:
             stmt = stmt.where(Subject.university == scope.university)
@@ -77,11 +87,14 @@ class CourseService:
         *,
         term: str | None = None,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         scope: AccessScope | None = None,
     ) -> list[Subject]:
         stmt = select(Subject).order_by(Subject.university, Subject.code)
         if term:
             stmt = stmt.where(Subject.term == term)
+        if workspace_id is not None:
+            stmt = stmt.where(Subject.workspace_id == workspace_id)
         if university:
             stmt = stmt.where(Subject.university == university.strip())
         if scope is not None and not scope.is_admin:
