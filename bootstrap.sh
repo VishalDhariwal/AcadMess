@@ -112,6 +112,19 @@ PY
   export NGROK_AUTHTOKEN="$token"
 }
 
+resolve_cloudflare_token() {
+  if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
+    return 0
+  fi
+  local from_env
+  from_env="$(read_env_value CLOUDFLARE_TUNNEL_TOKEN "")"
+  if [[ -n "$from_env" ]]; then
+    export CLOUDFLARE_TUNNEL_TOKEN="$from_env"
+    return 0
+  fi
+  die "CLOUDFLARE_TUNNEL_TOKEN is required for --tunnel cloudflare-named. Add it to .env."
+}
+
 fetch_ngrok_url() {
   python3 - <<'PY'
 import json
@@ -189,19 +202,32 @@ is_local_app_running() {
 
 cmd_up() {
   local mode="local"
-  local use_tunnel=true
+  local tunnel_mode="ngrok"
   local build_app=false
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --docker) mode="docker" ;;
       --local-app) mode="local" ;;
-      --no-tunnel) use_tunnel=false ;;
+      --no-tunnel) tunnel_mode="none" ;;
+      --tunnel)
+        shift
+        [[ $# -gt 0 ]] || die "--tunnel requires one of: ngrok | cloudflare-named | none"
+        tunnel_mode="$1"
+        ;;
+      --tunnel=*)
+        tunnel_mode="${1#--tunnel=}"
+        ;;
       --build) build_app=true ;;
       *) die "Unknown option for up: $1" ;;
     esac
     shift
   done
+
+  case "$tunnel_mode" in
+    ngrok|cloudflare-named|none) ;;
+    *) die "Invalid --tunnel '$tunnel_mode'. Use: ngrok | cloudflare-named | none" ;;
+  esac
 
   ensure_env_file
   stop_local_app
@@ -223,7 +249,8 @@ cmd_up() {
   wait_for_postgres
 
   local public_url="http://127.0.0.1:8080"
-  if [[ "$use_tunnel" == "true" ]]; then
+  if [[ "$tunnel_mode" == "ngrok" ]]; then
+    docker compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
     resolve_ngrok_token
     if [[ "$mode" == "docker" ]]; then
       export ACADMESS_NGROK_TARGET="acadmess:8080"
@@ -241,8 +268,19 @@ cmd_up() {
     done
     [[ -n "$detected" ]] || die "Could not obtain public HTTPS URL from ngrok (127.0.0.1:4040)."
     public_url="$detected"
+  elif [[ "$tunnel_mode" == "cloudflare-named" ]]; then
+    docker compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
+    resolve_cloudflare_token
+    public_url="$(read_env_value ACADMESS_PUBLIC_BASE_URL "")"
+    if [[ -z "$public_url" || "$public_url" == http://127.0.0.1* || "$public_url" == http://localhost* ]]; then
+      die "Set ACADMESS_PUBLIC_BASE_URL=https://<your-named-tunnel-domain> in .env before using --tunnel cloudflare-named."
+    fi
+    public_url="${public_url%/}"
+    log "Starting Cloudflare Named Tunnel container for $public_url..."
+    docker compose --profile cloudflare up -d cloudflared
   else
     docker compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
+    docker compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
   fi
 
   set_env_value "ACADMESS_PUBLIC_BASE_URL" "$public_url"
@@ -259,7 +297,7 @@ cmd_up() {
     log "Applying database migrations..."
     uv run alembic upgrade head
     local bind_host="127.0.0.1"
-    if [[ "$use_tunnel" == "true" ]]; then
+    if [[ "$tunnel_mode" != "none" ]]; then
       # Bind 127.0.0.1 first; Docker Desktop routes host.docker.internal to host loopback/gateway.
       bind_host="${ACADMESS_LOCAL_BIND_HOST:-127.0.0.1}"
     fi
@@ -269,8 +307,8 @@ cmd_up() {
     wait_for_http "http://127.0.0.1:8080/healthz" "Local Acadmess server"
   fi
 
-  if [[ "$use_tunnel" == "true" ]]; then
-    wait_for_http "$public_url/healthz" "Public ngrok URL"
+  if [[ "$tunnel_mode" != "none" ]]; then
+    wait_for_http "$public_url/healthz" "Public tunnel URL ($tunnel_mode)"
   fi
 
   local org_mode
@@ -281,10 +319,10 @@ cmd_up() {
   fi
 
   printf '\n'
-  log "Stack is UP ($mode mode)"
-  printf '  Dashboard / Admin: http://127.0.0.1:8080/\n'
+  log "Stack is UP ($mode mode, tunnel=$tunnel_mode)"
+  printf '  Unified Portal:    http://127.0.0.1:8080/\n'
   if [[ "$org_mode" == "true" ]]; then
-    printf '  Admin Login:       http://127.0.0.1:8080/admin/login\n'
+    printf '  Sign In / Sign Up: http://127.0.0.1:8080/login  (/signup)\n'
   fi
   printf '  Public Base URL:   %s\n' "$public_url"
   printf '  ChatGPT MCP URL:   %s/mcp/\n' "$public_url"
@@ -293,7 +331,7 @@ cmd_up() {
 cmd_down() {
   stop_local_app
   log "Stopping Docker containers..."
-  docker compose --profile tunnel --profile app down
+  docker compose --profile tunnel --profile cloudflare --profile app down
   log "All Acadmess services stopped."
 }
 
@@ -305,7 +343,7 @@ cmd_restart() {
 cmd_status() {
   ensure_env_file
   printf '=== Docker Services ===\n'
-  docker compose --profile tunnel --profile app ps
+  docker compose --profile tunnel --profile cloudflare --profile app ps
   printf '\n=== Local App Process ===\n'
   if is_local_app_running; then
     printf 'Running natively (PID %s)\n' "$(cat "$PID_FILE")"
@@ -339,11 +377,11 @@ cmd_logs() {
         docker compose --profile app logs -f acadmess
       fi
       ;;
-    postgres|libreoffice|ngrok)
-      docker compose --profile tunnel logs -f "$target"
+    postgres|libreoffice|ngrok|cloudflared)
+      docker compose --profile tunnel --profile cloudflare logs -f "$target"
       ;;
     *)
-      die "Unknown log target '$target'. Use: app | postgres | libreoffice | ngrok"
+      die "Unknown log target '$target'. Use: app | postgres | libreoffice | ngrok | cloudflared"
       ;;
   esac
 }
@@ -360,9 +398,10 @@ cmd_help() {
 Usage: ./bootstrap.sh <command> [options]
 
 Commands:
-  up [--no-tunnel] [--docker [--build]]
-      Start PostgreSQL, LibreOffice, ngrok tunnel (unless --no-tunnel),
-      auto-update ACADMESS_PUBLIC_BASE_URL in .env, start Acadmess (native
+  up [--tunnel ngrok|cloudflare-named|none] [--no-tunnel] [--docker [--build]]
+      Start PostgreSQL, LibreOffice, optional tunnel (ngrok default,
+      cloudflare-named via CLOUDFLARE_TUNNEL_TOKEN, or none/--no-tunnel),
+      update ACADMESS_PUBLIC_BASE_URL in .env, start Acadmess (native
       macOS MPS by default, or inside Docker with --docker), and verify OAuth.
   down
       Stop local Acadmess and all Docker containers.
@@ -370,7 +409,7 @@ Commands:
       Run down followed by up.
   status
       Show container, local process, and live tunnel/health status.
-  logs [app|postgres|libreoffice|ngrok]
+  logs [app|postgres|libreoffice|ngrok|cloudflared]
       Follow service logs (default: app).
   verify [verify_oauth_live.py flags]
       Run OAuth 2.1 + DCR + MCP smoke check against ACADMESS_PUBLIC_BASE_URL.

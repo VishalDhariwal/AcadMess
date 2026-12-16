@@ -39,6 +39,15 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: acadmess-cloudflared
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   acadmess:
     build:
       context: .

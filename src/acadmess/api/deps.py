@@ -28,7 +28,7 @@ from acadmess.services.courses import CourseService
 from acadmess.services.users import UserService
 from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.base import StorageBackend
-from acadmess.storage.local import LocalFilesystemStorage
+from acadmess.storage.factory import build_storage_backend
 
 
 @dataclass
@@ -49,7 +49,7 @@ class ApiContainer:
 
     def get_storage(self) -> StorageBackend:
         if self.storage is None:
-            self.storage = LocalFilesystemStorage(self.settings.storage_root)
+            self.storage = build_storage_backend(self.settings)
         return self.storage
 
     def get_ingestion_service(self, *, with_embeddings: bool = True) -> IngestionService:

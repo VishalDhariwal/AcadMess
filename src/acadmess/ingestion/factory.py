@@ -9,7 +9,7 @@ from acadmess.ingestion.renderer import LibreOfficeRenderer
 from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer
-from acadmess.storage.local import LocalFilesystemStorage
+from acadmess.storage.factory import build_storage_backend
 
 
 def build_ingestion_service(
@@ -19,7 +19,7 @@ def build_ingestion_service(
 ) -> IngestionService:
     """Construct an IngestionService wired with configured storage and parsers."""
     cfg = settings or get_settings()
-    storage = LocalFilesystemStorage(cfg.storage_root)
+    storage = build_storage_backend(cfg)
     renderer = LibreOfficeRenderer(cfg)
     pdf_parser = PdfParser()
     pptx_parser = PptxParser(renderer=renderer)

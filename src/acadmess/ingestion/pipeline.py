@@ -265,7 +265,14 @@ class IngestionService:
             )
         raw_bytes = file_path.read_bytes()
         file_size = len(raw_bytes)
-        src_key = document_source_key(str(subject.id), str(doc_id), file_path.name)
+        ws_key = (
+            str(subject.workspace_id)
+            if getattr(subject, "workspace_id", None) is not None
+            else None
+        )
+        src_key = document_source_key(
+            str(subject.id), str(doc_id), file_path.name, workspace_id=ws_key
+        )
         self.storage.save_bytes(src_key, raw_bytes)
 
         if existing_doc is None:
@@ -351,6 +358,7 @@ class IngestionService:
                         str(doc.id),
                         ext_page.page_number,
                         ext_page.rendered_image_ext,
+                        workspace_id=ws_key,
                     )
                     self.storage.save_bytes(rendered_key, ext_page.rendered_image_bytes)
 
@@ -395,6 +403,7 @@ class IngestionService:
                         ext_page.page_number,
                         asset.asset_index,
                         asset.image_ext,
+                        workspace_id=ws_key,
                     )
                     self.storage.save_bytes(a_key, asset.image_bytes)
                     session.add(

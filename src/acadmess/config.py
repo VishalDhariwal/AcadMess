@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     ingestion_workers: int = 1
     storage_backend: Literal["local", "azure_blob"] = "local"
+    azure_storage_connection_string: str | None = None
+    azure_storage_container: str = "acadmess"
+    azure_storage_prefix: str = ""
 
     @model_validator(mode="after")
     def _validate_production_security(self) -> "Settings":
@@ -80,6 +83,13 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "ACADMESS_SESSION_SECRET must be a strong (>=32 char) secret in production."
                 )
+        if self.storage_backend == "azure_blob" and not (
+            self.azure_storage_connection_string or ""
+        ).strip():
+            raise ValueError(
+                "ACADMESS_AZURE_STORAGE_CONNECTION_STRING is required "
+                "when ACADMESS_STORAGE_BACKEND=azure_blob."
+            )
         return self
 
 

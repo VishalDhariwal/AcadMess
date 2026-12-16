@@ -202,7 +202,14 @@ def _enqueue_upload_job(
             previous_version_id = latest.id if latest else parent_doc.id
             effective_published = False
 
-        src_key = document_source_key(str(subject.id), str(doc_id), filename)
+        ws_key = (
+            str(subject.workspace_id)
+            if getattr(subject, "workspace_id", None) is not None
+            else None
+        )
+        src_key = document_source_key(
+            str(subject.id), str(doc_id), filename, workspace_id=ws_key
+        )
         storage.save_bytes(src_key, payload)
 
         doc = Document(

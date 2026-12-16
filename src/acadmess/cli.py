@@ -23,7 +23,7 @@ from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_
 from acadmess.services.courses import CourseService
 from acadmess.services.users import UserService
 from acadmess.services.workspaces import WorkspaceService
-from acadmess.storage.local import LocalFilesystemStorage
+from acadmess.storage.factory import build_storage_backend
 
 app = typer.Typer(help="Acadmess: Personal Academic Knowledge Engine CLI")
 db_app = typer.Typer(help="Database diagnostics and utilities")
@@ -291,7 +291,7 @@ def ingest_enrich(
 
     doc_uuid = uuid.UUID(document_id)
     enricher = VisionEnricher(provider, max_assets_per_doc=cfg.vision_max_assets_per_doc)
-    storage = LocalFilesystemStorage(cfg.storage_root)
+    storage = build_storage_backend(cfg)
     with session_scope() as session:
         res = enricher.enrich_stored_document(session, storage, doc_uuid, force=force)
         typer.echo(
