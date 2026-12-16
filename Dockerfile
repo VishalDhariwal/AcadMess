@@ -10,6 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libgl1 \
     libglib2.0-0 \
+    libreoffice-impress \
+    libreoffice-writer \
+    libreoffice-common \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir uv
@@ -22,4 +26,4 @@ RUN uv pip install --no-cache .
 
 EXPOSE 8080
 
-CMD ["acadmess", "api", "serve", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["sh", "-c", "alembic upgrade head && exec acadmess api serve --host 0.0.0.0 --port 8080"]

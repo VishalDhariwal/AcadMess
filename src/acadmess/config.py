@@ -4,7 +4,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_DEFAULT_SESSION_SECRET = "dev-insecure-change-me-in-env"
 
 
 class Settings(BaseSettings):
@@ -16,6 +19,14 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    env_mode: Literal["dev", "production"] = "dev"
+    org_mode: bool = False
+    allow_self_scope: bool = True
+    stdio_owner_mode: bool = False
+    session_secret: str = _DEV_DEFAULT_SESSION_SECRET
+    public_base_url: str = "http://127.0.0.1:8080"
+    oauth_access_token_ttl_seconds: int = 43200
 
     database_url: str = "postgresql+psycopg://acadmess:acadmess@localhost:5433/acadmess"
     storage_root: Path = Path("./data/storage")
@@ -37,6 +48,28 @@ class Settings(BaseSettings):
 
     api_bearer_token: str | None = None
     protect_ui: bool = False
+
+    @model_validator(mode="after")
+    def _validate_production_security(self) -> "Settings":
+        """Fail closed if insecure dev toggles are enabled in production."""
+        if self.env_mode == "production":
+            if self.allow_self_scope:
+                raise ValueError(
+                    "ACADMESS_ALLOW_SELF_SCOPE=true is forbidden when ACADMESS_ENV_MODE=production."
+                )
+            if self.stdio_owner_mode:
+                raise ValueError(
+                    "ACADMESS_STDIO_OWNER_MODE=true is forbidden when ACADMESS_ENV_MODE=production."
+                )
+            if (
+                not self.session_secret
+                or self.session_secret == _DEV_DEFAULT_SESSION_SECRET
+                or len(self.session_secret) < 32
+            ):
+                raise ValueError(
+                    "ACADMESS_SESSION_SECRET must be a strong (>=32 char) secret in production."
+                )
+        return self
 
 
 @lru_cache(maxsize=1)

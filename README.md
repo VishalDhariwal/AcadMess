@@ -73,11 +73,24 @@ uv sync --extra dev
 ```
 *(By default, Docker Postgres binds to host port **`5433`** to avoid conflicting with any local PostgreSQL instance on `5432`.)*
 
-### 3. Start PostgreSQL (`pgvector` + `pg_trgm`) and Headless LibreOffice
+### 3. Start the Stack (One Command via `bootstrap.sh`)
+Make sure `ngrok config add-authtoken <TOKEN>` has been run once (or set `NGROK_AUTHTOKEN` in `.env`), then run:
 ```bash
-docker compose up -d --build
-uv run alembic upgrade head
-uv run acadmess db check
+./bootstrap.sh up
+```
+What `./bootstrap.sh` handles automatically:
+- Starts `postgres` (`pgvector` + `pg_trgm`) and `libreoffice` in Docker, plus `ngrok` in Docker (`--profile tunnel`).
+- Reads the live `https://...` tunnel URL, writes `ACADMESS_PUBLIC_BASE_URL` into `.env`, applies Alembic migrations, starts `acadmess` natively on macOS **MPS GPU** (default, fastest on Apple Silicon), and runs `verify_oauth_live.py` when `ACADMESS_ORG_MODE=true`.
+
+Useful `./bootstrap.sh` commands:
+```bash
+./bootstrap.sh up --no-tunnel       # Localhost only (no ngrok container)
+./bootstrap.sh up --docker --build  # Run Acadmess API inside Docker too (CPU/Linux deployment)
+./bootstrap.sh status               # Check containers, local PID, and live MCP URL
+./bootstrap.sh logs [app|postgres|libreoffice|ngrok]
+./bootstrap.sh verify               # Run live OAuth 2.1 + DCR smoke check
+./bootstrap.sh restart              # Stop and restart everything
+./bootstrap.sh down                 # Stop local server and all Docker containers
 ```
 
 ### 4. Ingest Study Materials (`.pdf`, `.pptx`, `.docx`)
@@ -106,11 +119,41 @@ Paste the printed JSON into `~/Library/Application Support/Claude/claude_desktop
 1. Start the server: `uv run acadmess api serve --host 127.0.0.1 --port 8080`
 2. Expose it over HTTPS (e.g. Cloudflare Tunnel):
    ```bash
-   cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080 --http-host-header localhost:8080
+   cloudflared tunnel --url http://127.0.0.1:8080 --http-host-header localhost:8080 --protocol http2
    ```
-3. Add the generated `https://<tunnel-url>/mcp/` in ChatGPT's custom MCP connector settings. *(Set `ACADMESS_API_BEARER_TOKEN` in `.env` when using Bearer auth.)*
+   *(If `trycloudflare.com` quick tunnels fail or fail DNS lookup, retry once or use a named tunnel / `ngrok http 8080`.)*
+3. Add the generated `https://<tunnel-url>/mcp/` in ChatGPT's custom MCP connector settings. *(Use `ACADMESS_API_BEARER_TOKEN` in `.env` for single-user Bearer auth, or enable Organization OAuth mode below.)*
 
-### 6. Optional: Enable Gemini Vision Enrichment Later
+### 6. Organization Mode (University Multi-Tenant OAuth 2.1 + Semester Isolation)
+
+When sharing one Acadmess instance across a university or cohort, Organization Mode enforces strict current-semester and elective isolation per student using OAuth 2.1 + PKCE + Dynamic Client Registration (DCR):
+
+1. **Create an Admin & Configure `.env`**:
+   ```bash
+   uv run acadmess admin create --email admin@uni.edu --name "Admin" --university "MyUniversity"
+   ```
+   Set in `.env`:
+   ```dotenv
+   ACADMESS_ENV_MODE=dev                  # switch to "production" with a >=32-char ACADMESS_SESSION_SECRET later
+   ACADMESS_ORG_MODE=true
+   ACADMESS_ALLOW_SELF_SCOPE=true         # testing mode: students select (University, Program, Semester, Electives) on /oauth/login
+   ACADMESS_STDIO_OWNER_MODE=true         # optional: allow local owner Claude Desktop STDIO access in dev
+   ACADMESS_PUBLIC_BASE_URL=https://<your-tunnel-url>.trycloudflare.com
+   ```
+2. **Plan Semester Curriculum & Publish Courses**:
+   - Sign in at `http://127.0.0.1:8080/admin/login` (or use `uv run acadmess curriculum assign --university ... --program ... --semester 5 --subject ... [--elective]`).
+   - Tag subjects with their `university`, assign core and elective courses per `(program, semester)` in the Curriculum Planner, and keep `is_published` enabled only for student-ready documents.
+3. **Connect ChatGPT via OAuth + Tunnel**:
+   - Start `cloudflared` and paste the HTTPS `https://<tunnel-url>` into `ACADMESS_PUBLIC_BASE_URL` in `.env`, then restart `uv run acadmess api serve --host 127.0.0.1 --port 8080`.
+   - In ChatGPT **Add custom MCP server**, set URL to `https://<tunnel-url>/mcp/`, Authentication to **OAuth**, expand **Advanced OAuth settings**, and click **Retry discovery** so ChatGPT auto-discovers `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, and `/register`.
+   - Complete student sign-in/sign-up at `/oauth/login`. Each student's MCP session only sees published materials for their enrolled current-semester core and selected elective courses.
+4. **Local STDIO for Personal Use vs Scoped Student**:
+   - Owner access (when `ACADMESS_ENV_MODE=dev` and `ACADMESS_STDIO_OWNER_MODE=true`): `uv run acadmess mcp serve --transport stdio`
+   - Scoped student access: `uv run acadmess mcp serve --transport stdio --user-email student@uni.edu`
+5. **Production Hardening**:
+   - Set `ACADMESS_ENV_MODE=production`, `ACADMESS_ALLOW_SELF_SCOPE=false`, `ACADMESS_STDIO_OWNER_MODE=false`, and a 32+ character `ACADMESS_SESSION_SECRET` (Acadmess fails closed at startup if any insecure dev toggle remains enabled). Enroll verified students via `uv run acadmess user create` and `uv run acadmess user enroll`.
+
+### 7. Optional: Enable Gemini Vision Enrichment Later
 Vision enrichment is disabled by default (`ACADMESS_VISION_PROVIDER=noop`). To enable it later:
 1. Set `ACADMESS_VISION_PROVIDER=gemini` and `ACADMESS_GEMINI_API_KEY=...` in `.env`.
 2. Run `uv run acadmess ingest enrich <document_id>` and `uv run acadmess index backfill`.

@@ -7,6 +7,8 @@ from typing import Any, Protocol
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from acadmess.auth.policy import AccessDeniedError
+from acadmess.auth.scope import AccessScope
 from acadmess.db.models import (
     Chunk,
     CourseUnit,
@@ -41,6 +43,8 @@ class CandidateStore(Protocol):
         query: str,
         query_vector: list[float],
         subject_id: uuid.UUID | None = None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None = None,
+        include_unpublished: bool = True,
         unit_order: int | None = None,
         doc_type: str | None = None,
         chunk_types: list[str] | None = None,
@@ -54,6 +58,8 @@ class CandidateStore(Protocol):
         query: str,
         query_vector: list[float],
         subject_id: uuid.UUID | None = None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None = None,
+        include_unpublished: bool = True,
         asset_types: list[str] | None = None,
         top_k: int = 40,
     ) -> tuple[list[SearchCandidate], list[SearchCandidate]]: ...
@@ -91,6 +97,8 @@ class PostgresCandidateStore:
         query: str,
         query_vector: list[float],
         subject_id: uuid.UUID | None = None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None = None,
+        include_unpublished: bool = True,
         unit_order: int | None = None,
         doc_type: str | None = None,
         chunk_types: list[str] | None = None,
@@ -100,6 +108,8 @@ class PostgresCandidateStore:
             session,
             query_vector=query_vector,
             subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
             unit_order=unit_order,
             doc_type=doc_type,
             chunk_types=chunk_types,
@@ -109,6 +119,8 @@ class PostgresCandidateStore:
             session,
             query=query,
             subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
             unit_order=unit_order,
             doc_type=doc_type,
             chunk_types=chunk_types,
@@ -121,6 +133,8 @@ class PostgresCandidateStore:
                 session,
                 query_vector=query_vector,
                 subject_id=subject_id,
+                allowed_subject_ids=allowed_subject_ids,
+                include_unpublished=include_unpublished,
                 unit_order=unit_order,
                 doc_type=doc_type,
                 top_k=max(10, top_k // 2),
@@ -129,6 +143,8 @@ class PostgresCandidateStore:
                 session,
                 query=query,
                 subject_id=subject_id,
+                allowed_subject_ids=allowed_subject_ids,
+                include_unpublished=include_unpublished,
                 unit_order=unit_order,
                 doc_type=doc_type,
                 top_k=max(10, top_k // 2),
@@ -148,6 +164,8 @@ class PostgresCandidateStore:
         query: str,
         query_vector: list[float],
         subject_id: uuid.UUID | None = None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None = None,
+        include_unpublished: bool = True,
         asset_types: list[str] | None = None,
         top_k: int = 40,
     ) -> tuple[list[SearchCandidate], list[SearchCandidate]]:
@@ -155,6 +173,8 @@ class PostgresCandidateStore:
             session,
             query_vector=query_vector,
             subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
             asset_types=asset_types,
             top_k=top_k,
         )
@@ -162,6 +182,8 @@ class PostgresCandidateStore:
             session,
             query=query,
             subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
             asset_types=asset_types,
             top_k=top_k,
         )
@@ -172,11 +194,17 @@ class PostgresCandidateStore:
         stmt: Any,
         *,
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         unit_order: int | None,
         doc_type: str | None,
     ) -> Any:
         if subject_id is not None:
             stmt = stmt.where(Document.subject_id == subject_id)
+        if allowed_subject_ids is not None:
+            stmt = stmt.where(Document.subject_id.in_(allowed_subject_ids))
+        if not include_unpublished:
+            stmt = stmt.where(Document.is_published.is_(True))
         if unit_order is not None:
             stmt = stmt.where(CourseUnit.unit_order == unit_order)
         if doc_type is not None:
@@ -189,6 +217,8 @@ class PostgresCandidateStore:
         *,
         query_vector: list[float],
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         unit_order: int | None,
         doc_type: str | None,
         chunk_types: list[str] | None,
@@ -206,7 +236,12 @@ class PostgresCandidateStore:
             .where(Document.ingestion_status == "ready")
         )
         stmt = self._apply_material_filters(
-            stmt, subject_id=subject_id, unit_order=unit_order, doc_type=doc_type
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=unit_order,
+            doc_type=doc_type,
         )
         if chunk_types:
             stmt = stmt.where(Chunk.chunk_type.in_(chunk_types))
@@ -237,6 +272,8 @@ class PostgresCandidateStore:
         *,
         query: str,
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         unit_order: int | None,
         doc_type: str | None,
         chunk_types: list[str] | None,
@@ -257,7 +294,12 @@ class PostgresCandidateStore:
             .where(or_(Chunk.tsv.op("@@")(ts_query), trgm_sim >= 0.12))
         )
         stmt = self._apply_material_filters(
-            stmt, subject_id=subject_id, unit_order=unit_order, doc_type=doc_type
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=unit_order,
+            doc_type=doc_type,
         )
         if chunk_types:
             stmt = stmt.where(Chunk.chunk_type.in_(chunk_types))
@@ -288,6 +330,8 @@ class PostgresCandidateStore:
         *,
         query_vector: list[float],
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         unit_order: int | None,
         doc_type: str | None,
         top_k: int,
@@ -304,7 +348,12 @@ class PostgresCandidateStore:
             .where(Document.ingestion_status == "ready")
         )
         stmt = self._apply_material_filters(
-            stmt, subject_id=subject_id, unit_order=unit_order, doc_type=doc_type
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=unit_order,
+            doc_type=doc_type,
         )
         stmt = stmt.order_by(dist.asc()).limit(top_k)
         rows = session.execute(stmt).all()
@@ -332,6 +381,8 @@ class PostgresCandidateStore:
         *,
         query: str,
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         unit_order: int | None,
         doc_type: str | None,
         top_k: int,
@@ -350,7 +401,12 @@ class PostgresCandidateStore:
             .where(or_(StructuredTable.tsv.op("@@")(ts_query), trgm_sim >= 0.12))
         )
         stmt = self._apply_material_filters(
-            stmt, subject_id=subject_id, unit_order=unit_order, doc_type=doc_type
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=unit_order,
+            doc_type=doc_type,
         )
         stmt = stmt.order_by(lex_expr.desc()).limit(top_k)
         rows = session.execute(stmt).all()
@@ -378,6 +434,8 @@ class PostgresCandidateStore:
         *,
         query_vector: list[float],
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         asset_types: list[str] | None,
         top_k: int,
     ) -> list[SearchCandidate]:
@@ -392,8 +450,14 @@ class PostgresCandidateStore:
             .where(VisualAsset.embedding.is_not(None))
             .where(Document.ingestion_status == "ready")
         )
-        if subject_id is not None:
-            stmt = stmt.where(VisualAsset.subject_id == subject_id)
+        stmt = self._apply_material_filters(
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=None,
+            doc_type=None,
+        )
         if asset_types:
             stmt = stmt.where(VisualAsset.asset_type.in_(asset_types))
         stmt = stmt.order_by(dist.asc()).limit(top_k)
@@ -409,6 +473,8 @@ class PostgresCandidateStore:
         *,
         query: str,
         subject_id: uuid.UUID | None,
+        allowed_subject_ids: frozenset[uuid.UUID] | None,
+        include_unpublished: bool,
         asset_types: list[str] | None,
         top_k: int,
     ) -> list[SearchCandidate]:
@@ -439,8 +505,14 @@ class PostgresCandidateStore:
                 )
             )
         )
-        if subject_id is not None:
-            stmt = stmt.where(VisualAsset.subject_id == subject_id)
+        stmt = self._apply_material_filters(
+            stmt,
+            subject_id=subject_id,
+            allowed_subject_ids=allowed_subject_ids,
+            include_unpublished=include_unpublished,
+            unit_order=None,
+            doc_type=None,
+        )
         if asset_types:
             stmt = stmt.where(VisualAsset.asset_type.in_(asset_types))
         stmt = stmt.order_by(lex_expr.desc()).limit(top_k)
@@ -535,16 +607,32 @@ class RetrievalService:
         doc_type: str | None = None,
         chunk_types: list[str] | None = None,
         limit: int = 8,
+        scope: AccessScope | None = None,
     ) -> SearchResponse:
+        if scope is not None and not scope.is_admin and not scope.allowed_subject_ids:
+            return SearchResponse(
+                query=query,
+                status="no_results",
+                evidence_strength="none",
+                guidance="You are not enrolled in any active courses for this semester.",
+            )
+
         resolved_subject_id = self._resolve_subject_id(
-            session, subject_id=subject_id, subject_code=subject_code
+            session, subject_id=subject_id, subject_code=subject_code, scope=scope
         )
+        allowed_ids = (
+            None if (scope is None or scope.is_admin) else scope.allowed_subject_ids
+        )
+        include_unpub = scope is None or scope.include_unpublished
+
         query_vec = self.embedding_provider.embed_query(query)
         dense, lexical = self.candidate_store.fetch_material_candidates(
             session,
             query=query,
             query_vector=query_vec,
             subject_id=resolved_subject_id,
+            allowed_subject_ids=allowed_ids,
+            include_unpublished=include_unpub,
             unit_order=unit_order,
             doc_type=doc_type,
             chunk_types=chunk_types,
@@ -556,6 +644,7 @@ class RetrievalService:
             lexical=lexical,
             scoped_to_subject=resolved_subject_id is not None,
             limit=limit,
+            scope=scope,
         )
 
     def search_visual_assets(
@@ -567,16 +656,32 @@ class RetrievalService:
         subject_id: uuid.UUID | None = None,
         asset_types: list[str] | None = None,
         limit: int = 8,
+        scope: AccessScope | None = None,
     ) -> SearchResponse:
+        if scope is not None and not scope.is_admin and not scope.allowed_subject_ids:
+            return SearchResponse(
+                query=query,
+                status="no_results",
+                evidence_strength="none",
+                guidance="You are not enrolled in any active courses for this semester.",
+            )
+
         resolved_subject_id = self._resolve_subject_id(
-            session, subject_id=subject_id, subject_code=subject_code
+            session, subject_id=subject_id, subject_code=subject_code, scope=scope
         )
+        allowed_ids = (
+            None if (scope is None or scope.is_admin) else scope.allowed_subject_ids
+        )
+        include_unpub = scope is None or scope.include_unpublished
+
         query_vec = self.embedding_provider.embed_query(query)
         dense, lexical = self.candidate_store.fetch_visual_candidates(
             session,
             query=query,
             query_vector=query_vec,
             subject_id=resolved_subject_id,
+            allowed_subject_ids=allowed_ids,
+            include_unpublished=include_unpub,
             asset_types=asset_types,
             top_k=40,
         )
@@ -587,6 +692,7 @@ class RetrievalService:
             scoped_to_subject=resolved_subject_id is not None,
             limit=limit,
             dedup_by_page=False,
+            scope=scope,
         )
 
     @staticmethod
@@ -595,16 +701,32 @@ class RetrievalService:
         *,
         subject_id: uuid.UUID | None,
         subject_code: str | None,
+        scope: AccessScope | None = None,
     ) -> uuid.UUID | None:
         if subject_id is not None:
+            if scope is not None and not scope.allows_subject(subject_id):
+                raise AccessDeniedError("Access denied to subject.")
             return subject_id
         if subject_code:
-            subj = session.scalar(
-                select(Subject).where(Subject.code == subject_code.strip().upper())
-            )
-            if subj is None:
+            stmt = select(Subject).where(Subject.code == subject_code.strip().upper())
+            if scope is not None and scope.university:
+                stmt = stmt.where(Subject.university == scope.university)
+            if scope is not None and not scope.is_admin:
+                if not scope.allowed_subject_ids:
+                    raise AccessDeniedError("Subject not found or not enrolled.")
+                stmt = stmt.where(Subject.id.in_(scope.allowed_subject_ids))
+            matches = list(session.scalars(stmt).all())
+            if not matches:
+                if scope is not None and not scope.is_admin:
+                    raise AccessDeniedError(
+                        f"Subject {subject_code!r} is not in your enrolled courses."
+                    )
                 raise ValueError(f"Subject {subject_code!r} not found.")
-            return subj.id
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Multiple universities have subject {subject_code!r}; specify university."
+                )
+            return matches[0].id
         return None
 
     def _rank_and_package(
@@ -616,7 +738,12 @@ class RetrievalService:
         scoped_to_subject: bool,
         limit: int,
         dedup_by_page: bool = True,
+        scope: AccessScope | None = None,
     ) -> SearchResponse:
+        if scope is not None and not scope.is_admin:
+            dense = [c for c in dense if scope.allows_subject(c.citation.subject_id)]
+            lexical = [c for c in lexical if scope.allows_subject(c.citation.subject_id)]
+
         merged: dict[str, SearchCandidate] = {}
         for item in dense:
             merged[item.candidate_key] = item.model_copy()

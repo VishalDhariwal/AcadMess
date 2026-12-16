@@ -57,6 +57,9 @@ class IngestionResult(BaseModel):
     total_chunks: int
     total_tables: int
     total_assets: int
+    version_group_id: uuid.UUID | None = None
+    version_number: int = 1
+    is_published: bool = True
     render_warning: str | None = None
 
 
@@ -101,10 +104,13 @@ class IngestionService:
         file_path: Path,
         *,
         subject_code: str,
+        university: str | None = None,
         unit_order: int | None = None,
         doc_type: str = "slides",
         doc_order: int = 0,
         title: str | None = None,
+        is_published: bool = True,
+        parent_document_id: uuid.UUID | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
         embed: bool = True,
@@ -117,12 +123,23 @@ class IngestionService:
         if ext not in {".pdf", ".pptx", ".docx"}:
             raise ValueError(f"Unsupported file extension {ext!r}; expected .pdf, .pptx, or .docx.")
 
-        subject = self.course_service.get_subject_by_code(session, subject_code)
-        if subject is None:
-            raise ValueError(
-                f"Subject {subject_code!r} not found. "
-                "Create it first with `acadmess subject create`."
+        parent_doc: Document | None = None
+        if parent_document_id is not None:
+            parent_doc = session.scalar(
+                select(Document).where(Document.id == parent_document_id)
             )
+            if parent_doc is None:
+                raise ValueError(f"Parent document {parent_document_id} not found.")
+            subject = parent_doc.subject
+        else:
+            subject = self.course_service.get_subject_by_code(
+                session, subject_code, university=university
+            )
+            if subject is None:
+                raise ValueError(
+                    f"Subject {subject_code!r} not found. "
+                    "Create it first with `acadmess subject create`."
+                )
 
         unit = None
         if unit_order is not None:
@@ -135,32 +152,101 @@ class IngestionService:
                 )
 
         file_hash = sha256_file(file_path)
-        existing_doc = session.scalar(
-            select(Document).where(
-                Document.subject_id == subject.id,
-                Document.file_sha256 == file_hash,
+        version_group_id: uuid.UUID | None = None
+        version_number = 1
+        previous_version_id: uuid.UUID | None = None
+        effective_published = is_published
+
+        if parent_doc is not None:
+            version_group_id = parent_doc.version_group_id or parent_doc.id
+            if parent_doc.version_group_id is None:
+                parent_doc.version_group_id = version_group_id
+                session.flush()
+
+            versions = list(
+                session.scalars(
+                    select(Document)
+                    .where(Document.version_group_id == version_group_id)
+                    .order_by(Document.version_number.desc())
+                ).all()
             )
+            existing_doc = next(
+                (v for v in versions if v.file_sha256 == file_hash),
+                None,
+            )
+            if (
+                existing_doc is not None
+                and not force
+                and existing_doc.ingestion_status == "ready"
+                and existing_doc.ingestion_version == self.INGESTION_VERSION
+            ):
+                return IngestionResult(
+                    document_id=existing_doc.id,
+                    subject_code=subject.code,
+                    title=existing_doc.title,
+                    skipped=True,
+                    total_pages=existing_doc.total_pages,
+                    total_chunks=sum(len(p.chunks) for p in existing_doc.pages),
+                    total_tables=sum(len(p.tables) for p in existing_doc.pages),
+                    total_assets=sum(len(p.visual_assets) for p in existing_doc.pages),
+                    version_group_id=existing_doc.version_group_id,
+                    version_number=existing_doc.version_number,
+                    is_published=existing_doc.is_published,
+                )
+
+            latest = versions[0] if versions else parent_doc
+            version_number = (latest.version_number if latest else 1) + 1
+            previous_version_id = latest.id if latest else parent_doc.id
+            # New versions always start as Draft so published student materials stay intact.
+            effective_published = False
+            existing_doc = None
+        else:
+            existing_doc = session.scalar(
+                select(Document).where(
+                    Document.subject_id == subject.id,
+                    Document.file_sha256 == file_hash,
+                )
+            )
+            if (
+                existing_doc is not None
+                and not force
+                and existing_doc.ingestion_status == "ready"
+                and existing_doc.ingestion_version == self.INGESTION_VERSION
+            ):
+                return IngestionResult(
+                    document_id=existing_doc.id,
+                    subject_code=subject.code,
+                    title=existing_doc.title,
+                    skipped=True,
+                    total_pages=existing_doc.total_pages,
+                    total_chunks=sum(len(p.chunks) for p in existing_doc.pages),
+                    total_tables=sum(len(p.tables) for p in existing_doc.pages),
+                    total_assets=sum(len(p.visual_assets) for p in existing_doc.pages),
+                    version_group_id=existing_doc.version_group_id or existing_doc.id,
+                    version_number=getattr(existing_doc, "version_number", 1),
+                    is_published=getattr(existing_doc, "is_published", True),
+                )
+
+        doc_title = title or (parent_doc.title if parent_doc is not None else file_path.stem)
+        effective_unit_id = (
+            unit.id
+            if unit is not None
+            else (parent_doc.unit_id if parent_doc is not None else None)
+        )
+        effective_doc_order = (
+            doc_order
+            if (parent_doc is None or doc_order != 0)
+            else parent_doc.doc_order
+        )
+        effective_doc_type = doc_type or (
+            parent_doc.doc_type if parent_doc is not None else "slides"
         )
 
-        if (
-            existing_doc is not None
-            and not force
-            and existing_doc.ingestion_status == "ready"
-            and existing_doc.ingestion_version == self.INGESTION_VERSION
-        ):
-            return IngestionResult(
-                document_id=existing_doc.id,
-                subject_code=subject.code,
-                title=existing_doc.title,
-                skipped=True,
-                total_pages=existing_doc.total_pages,
-                total_chunks=sum(len(p.chunks) for p in existing_doc.pages),
-                total_tables=sum(len(p.tables) for p in existing_doc.pages),
-                total_assets=sum(len(p.visual_assets) for p in existing_doc.pages),
-            )
-
-        doc_title = title or file_path.stem
         doc_id = existing_doc.id if existing_doc is not None else uuid.uuid4()
+        if version_group_id is None:
+            version_group_id = (
+                existing_doc.version_group_id or doc_id if existing_doc is not None else doc_id
+            )
         src_key = document_source_key(str(subject.id), str(doc_id), file_path.name)
         self.storage.save_bytes(src_key, file_path.read_bytes())
 
@@ -168,28 +254,34 @@ class IngestionService:
             doc = Document(
                 id=doc_id,
                 subject_id=subject.id,
-                unit_id=unit.id if unit else None,
-                doc_order=doc_order,
+                unit_id=effective_unit_id,
+                version_group_id=version_group_id,
+                version_number=version_number,
+                previous_version_id=previous_version_id,
+                doc_order=effective_doc_order,
                 title=doc_title,
-                doc_type=doc_type,
+                doc_type=effective_doc_type,
                 source_filename=file_path.name,
                 source_mime_type=self._guess_mime(ext),
                 file_sha256=file_hash,
                 source_storage_key=src_key,
                 ingestion_status="processing",
                 ingestion_version=self.INGESTION_VERSION,
+                is_published=effective_published,
             )
             session.add(doc)
             session.flush()
         else:
             doc = existing_doc
-            doc.unit_id = unit.id if unit else doc.unit_id
-            doc.doc_order = doc_order or doc.doc_order
+            doc.unit_id = effective_unit_id if effective_unit_id is not None else doc.unit_id
+            doc.doc_order = effective_doc_order or doc.doc_order
             doc.title = doc_title
-            doc.doc_type = doc_type
+            doc.doc_type = effective_doc_type
             doc.source_storage_key = src_key
             doc.ingestion_status = "processing"
             doc.ingestion_version = self.INGESTION_VERSION
+            doc.is_published = effective_published
+            doc.version_group_id = doc.version_group_id or doc.id
             doc.pages.clear()
             session.flush()
 
@@ -340,6 +432,9 @@ class IngestionService:
                 total_chunks=total_chunks,
                 total_tables=total_tables,
                 total_assets=total_assets,
+                version_group_id=doc.version_group_id,
+                version_number=doc.version_number,
+                is_published=doc.is_published,
                 render_warning=extracted.metadata_json.get("render_warning"),  # type: ignore[arg-type]
             )
         except Exception as exc:

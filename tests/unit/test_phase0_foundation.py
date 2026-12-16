@@ -67,3 +67,11 @@ def test_orm_metadata_contains_all_expected_tables() -> None:
         "ingestion_jobs",
     }
     assert expected.issubset(set(Base.metadata.tables.keys()))
+
+
+def test_db_engine_and_session_factory_are_pooled_singletons() -> None:
+    from acadmess.db.session import create_db_engine, get_session_factory
+
+    cfg = Settings(database_url="sqlite+pysqlite:///:memory:")
+    assert create_db_engine(cfg) is create_db_engine(cfg)
+    assert get_session_factory() is get_session_factory()
