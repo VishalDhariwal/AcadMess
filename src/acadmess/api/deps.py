@@ -23,6 +23,7 @@ from acadmess.retrieval.factory import build_retrieval_service
 from acadmess.retrieval.search import RetrievalService
 from acadmess.services.courses import CourseService
 from acadmess.services.users import UserService
+from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.base import StorageBackend
 from acadmess.storage.local import LocalFilesystemStorage
 
@@ -36,6 +37,7 @@ class ApiContainer:
     storage: StorageBackend | None = None
     course_service: CourseService = field(default_factory=CourseService)
     user_service: UserService = field(default_factory=UserService)
+    workspace_service: WorkspaceService = field(default_factory=WorkspaceService)
     context_service: ContextService = field(default_factory=ContextService)
     ingestion_service: IngestionService | None = None
     embedding_provider: EmbeddingProvider | None = None

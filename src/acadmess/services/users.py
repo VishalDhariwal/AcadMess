@@ -25,8 +25,8 @@ class UserService:
         normalized_email = email.strip().lower()
         if self.get_by_email(session, normalized_email) is not None:
             raise ValueError(f"User with email {normalized_email!r} already exists.")
-        if role not in {"admin", "faculty", "student"}:
-            raise ValueError(f"Invalid role {role!r}; expected admin, faculty, or student.")
+        if role not in {"admin", "teacher", "faculty", "student", "personal"}:
+            raise ValueError(f"Invalid role {role!r}.")
         if current_semester is not None and not (1 <= current_semester <= 8):
             raise ValueError("current_semester must be between 1 and 8.")
 
@@ -54,6 +54,9 @@ class UserService:
 
     def get_by_email(self, session: Session, email: str) -> User | None:
         return session.scalar(select(User).where(User.email == email.strip().lower()))
+
+    def get_by_id(self, session: Session, user_id) -> User | None:
+        return session.scalar(select(User).where(User.id == user_id))
 
     def list_users(self, session: Session, *, role: str | None = None) -> list[User]:
         stmt = select(User).order_by(User.role.asc(), User.email.asc())

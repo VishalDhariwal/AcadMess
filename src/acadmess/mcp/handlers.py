@@ -147,6 +147,11 @@ class AcademicToolHandler:
                 "subjects": [
                     {
                         "subject_id": str(s.id),
+                        "workspace_id": (
+                            str(s.workspace_id)
+                            if getattr(s, "workspace_id", None) is not None
+                            else None
+                        ),
                         "university": s.university,
                         "code": s.code,
                         "name": s.name,
