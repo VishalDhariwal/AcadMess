@@ -127,3 +127,79 @@ class AssetOut(BaseModel):
     extracted_latex: str | None = None
     confidence: str
     image_storage_key: str
+
+
+class QuotaUsageOut(BaseModel):
+    used_bytes: int
+    used_documents: int
+    used_pages: int
+    max_storage_bytes: int
+    max_documents: int
+    max_pages: int
+    used_mb: float
+    max_mb: float
+    percent_used: int
+
+
+class WorkspaceOut(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    kind: str
+    role: str
+    program: str | None = None
+    current_semester: int | None = None
+    quota: QuotaUsageOut | None = None
+
+
+class WorkspaceSwitchRequest(BaseModel):
+    workspace_id: uuid.UUID
+
+
+class WorkspaceMemberCreate(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    full_name: str = Field("", max_length=255)
+    password: str | None = Field(None, min_length=8)
+    role: str = Field("teacher")
+    program: str | None = None
+    current_semester: int | None = Field(None, ge=1, le=8)
+
+
+class WorkspaceMemberOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    role: str
+    program: str | None = None
+    current_semester: int | None = None
+    status: str
+
+
+class SubjectInstructorAssign(BaseModel):
+    subject_code: str = Field(..., min_length=1, max_length=64)
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+class InviteCodeCreate(BaseModel):
+    program: str = Field(..., min_length=1, max_length=128)
+    semester: int = Field(..., ge=1, le=8)
+    code: str | None = Field(None, max_length=64)
+    max_uses: int | None = Field(None, ge=1)
+    expires_in_days: int | None = Field(30, ge=1, le=365)
+
+
+class InviteCodeOut(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    code: str
+    role: str
+    program: str
+    semester: int
+    max_uses: int | None = None
+    used_count: int
+    expires_at: datetime | None = None
+    is_active: bool
+
+
+class RedeemInviteRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=64)

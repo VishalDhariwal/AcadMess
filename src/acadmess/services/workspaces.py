@@ -235,7 +235,12 @@ class WorkspaceService:
                 Workspace.is_active.is_(True),
                 WorkspaceMembership.status == "active",
             )
-        return [(ws, mem) for ws, mem in session.execute(stmt).all()]
+        if not hasattr(session, "execute"):
+            return []
+        res = session.execute(stmt)
+        if res is None:
+            return []
+        return [(ws, mem) for ws, mem in res.all()]
 
     def assign_subject_instructor(
         self,
@@ -384,13 +389,31 @@ class WorkspaceService:
                 func.coalesce(func.sum(Document.total_pages), 0),
             ).where(Document.workspace_id == workspace_id)
         ).one()
+        cfg = get_settings()
+        default_bytes = (
+            cfg.default_personal_max_storage_bytes
+            if ws.kind == "personal"
+            else cfg.default_university_max_storage_bytes
+        )
+        default_docs = (
+            cfg.default_personal_max_documents
+            if ws.kind == "personal"
+            else cfg.default_university_max_documents
+        )
+        default_pages = (
+            cfg.default_personal_max_pages
+            if ws.kind == "personal"
+            else cfg.default_university_max_pages
+        )
         return QuotaUsage(
             used_bytes=int(row[0] or 0),
             used_documents=int(row[1] or 0),
             used_pages=int(row[2] or 0),
-            max_storage_bytes=int(ws.max_storage_bytes),
-            max_documents=int(ws.max_documents),
-            max_pages=int(ws.max_pages),
+            max_storage_bytes=int(
+                default_bytes if ws.max_storage_bytes is None else ws.max_storage_bytes
+            ),
+            max_documents=int(default_docs if ws.max_documents is None else ws.max_documents),
+            max_pages=int(default_pages if ws.max_pages is None else ws.max_pages),
         )
 
     def check_upload_quota(

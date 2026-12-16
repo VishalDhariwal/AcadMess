@@ -105,6 +105,7 @@ class IngestionService:
         *,
         subject_code: str,
         university: str | None = None,
+        workspace_id: uuid.UUID | None = None,
         unit_order: int | None = None,
         doc_type: str = "slides",
         doc_order: int = 0,
@@ -135,7 +136,10 @@ class IngestionService:
             subject = parent_doc.subject
         else:
             subject = self.course_service.get_subject_by_code(
-                session, subject_code, university=university
+                session,
+                subject_code,
+                university=None if workspace_id is not None else university,
+                workspace_id=workspace_id,
             )
             if subject is None:
                 raise ValueError(

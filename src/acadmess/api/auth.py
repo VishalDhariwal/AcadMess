@@ -25,7 +25,13 @@ class BearerAuthMiddleware:
     def _requires_auth(self, path: str) -> bool:
         if not self.token:
             return False
-        if path == "/healthz" or path.startswith("/admin/") or path.startswith("/oauth/"):
+        if (
+            path == "/healthz"
+            or path in {"/login", "/signup", "/logout"}
+            or path.startswith("/portal/")
+            or path.startswith("/admin/")
+            or path.startswith("/oauth/")
+        ):
             return False
         if path.startswith("/.well-known/") or path in {
             "/register",

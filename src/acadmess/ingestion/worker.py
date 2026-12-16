@@ -38,6 +38,7 @@ class QueuedIngestionTask:
     parent_document_id: uuid.UUID | None
     source_storage_key: str
     source_filename: str
+    workspace_id: uuid.UUID | None = None
     render_pages: bool = True
     embed: bool = True
     force: bool = True
@@ -100,6 +101,7 @@ class IngestionWorker:
                         staged,
                         subject_code=task.subject_code,
                         university=task.university,
+                        workspace_id=task.workspace_id,
                         unit_order=task.unit_order,
                         doc_type=task.doc_type,
                         doc_order=task.doc_order,

@@ -1,15 +1,28 @@
-"""Admin authentication routes (/admin/login, /admin/logout)."""
+"""Unified portal & legacy admin authentication routes (/login, /signup, /logout)."""
 
 import html
+import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Query, status
+from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from acadmess.api.deps import ContainerDep
+from acadmess.api.deps import (
+    WORKSPACE_COOKIE_NAME,
+    ContainerDep,
+    PortalContext,
+    resolve_portal_context,
+)
 from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, create_admin_session_token
 
-router = APIRouter(tags=["admin-auth"])
+router = APIRouter(tags=["portal-auth"])
+
+
+class _AuthFormError(Exception):
+    def __init__(self, message: str, status_code: int = status.HTTP_400_BAD_REQUEST) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
 
 
 def _safe_next_url(next_url: str | None) -> str:
@@ -21,19 +34,34 @@ def _safe_next_url(next_url: str | None) -> str:
     return "/"
 
 
-def _render_login_html(error: str | None = None, *, next_url: str = "/") -> str:
-    err_html = (
-        f'<div class="err-box">{html.escape(error)}</div>'
-        if error
-        else ""
+def _set_session_cookie(resp: RedirectResponse, *, token: str, secure: bool) -> None:
+    resp.set_cookie(
+        key=ADMIN_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=43200,
     )
-    safe_next = html.escape(_safe_next_url(next_url))
+
+
+def _render_auth_shell(
+    *,
+    page_title: str,
+    pill: str,
+    heading: str,
+    subtitle: str,
+    form_html: str,
+    footer_html: str,
+    error: str | None = None,
+) -> str:
+    err_html = f'<div class="err-box">{html.escape(error)}</div>' if error else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Faculty &amp; Admin Login — Acadmess</title>
+  <title>{html.escape(page_title)} — Acadmess</title>
   <style>
     :root {{
       --bg: #f3f6fb; --card: #ffffff; --border: #dde3ee;
@@ -46,10 +74,10 @@ def _render_login_html(error: str | None = None, *, next_url: str = "/") -> str:
       color: var(--text); margin: 0; min-height: 100vh;
       display: grid; place-items: center; padding: 20px;
     }}
-    .shell {{ width: 100%; max-width: 440px; }}
+    .shell {{ width: 100%; max-width: 460px; }}
     .brand {{
       display: flex; align-items: center; gap: 10px;
-      margin-bottom: 14px; font-weight: 700; font-size: 1.05rem;
+      margin-bottom: 14px; font-weight: 700; font-size: 1.08rem;
     }}
     .pill {{
       background: #dbeafe; color: #1e40af; font-size: 0.72rem;
@@ -89,23 +117,124 @@ def _render_login_html(error: str | None = None, *, next_url: str = "/") -> str:
     button.primary:hover {{ background: var(--accent-dark); }}
     button.primary:disabled {{ opacity: 0.7; cursor: wait; }}
     .foot {{
-      margin-top: 14px; font-size: 0.8rem; color: var(--muted); text-align: center;
+      margin-top: 16px; font-size: 0.83rem; color: var(--muted); text-align: center;
+      line-height: 1.5;
     }}
+    .foot a {{ color: var(--accent); text-decoration: none; font-weight: 600; }}
+    .hint {{ font-size: 0.78rem; color: var(--muted); margin-top: 4px; }}
   </style>
 </head>
 <body>
   <div class="shell">
     <div class="brand">
       <span>Acadmess</span>
-      <span class="pill">FACULTY &amp; ADMIN PORTAL</span>
+      <span class="pill">{html.escape(pill)}</span>
     </div>
     <div class="card">
-      <h1>Acadmess Admin Login</h1>
-      <p class="sub">
-        Manage university courses, units, semester electives, document versions,
-        and slide inspection.
-      </p>
+      <h1>{html.escape(heading)}</h1>
+      <p class="sub">{html.escape(subtitle)}</p>
       {err_html}
+      {form_html}
+      <div class="foot">{footer_html}</div>
+    </div>
+  </div>
+  <script>
+    const pwInput = document.getElementById('password');
+    const toggleBtn = document.getElementById('toggle-pw');
+    if (pwInput && toggleBtn) {{
+      toggleBtn.addEventListener('click', () => {{
+        const showing = pwInput.type === 'text';
+        pwInput.type = showing ? 'password' : 'text';
+        toggleBtn.textContent = showing ? 'Show' : 'Hide';
+      }});
+    }}
+  </script>
+</body>
+</html>"""
+
+
+def _render_portal_login_html(error: str | None = None, *, next_url: str = "/") -> str:
+    safe_next = html.escape(_safe_next_url(next_url))
+    form_html = f"""
+      <form id="login-form" method="post" action="/login">
+        <input type="hidden" name="next" value="{safe_next}" />
+        <label for="email">Email</label>
+        <input id="email" type="email" name="email" required autocomplete="username"
+          placeholder="you@university.edu" />
+        <label for="password">Password</label>
+        <div class="pw-wrap">
+          <input id="password" type="password" name="password" required
+            autocomplete="current-password" style="padding-right:58px;" />
+          <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
+        </div>
+        <button type="submit" class="primary" id="submit-btn">Sign In</button>
+      </form>"""
+    footer_html = (
+        'New to Acadmess? <a href="/signup">Create a free Personal Workspace</a>'
+        '<br />Connect your account to ChatGPT or Claude via OAuth from inside your workspace.'
+    )
+    return _render_auth_shell(
+        page_title="Sign In",
+        pill="PERSONAL & UNIVERSITY PORTAL",
+        heading="Sign in to Acadmess",
+        subtitle="Manage your Personal study library, University courses, or enrolled materials.",
+        form_html=form_html,
+        footer_html=footer_html,
+        error=error,
+    )
+
+
+def _render_signup_html(
+    error: str | None = None,
+    *,
+    next_url: str = "/",
+    full_name: str = "",
+    email: str = "",
+    invite_code: str = "",
+) -> str:
+    safe_next = html.escape(_safe_next_url(next_url))
+    form_html = f"""
+      <form id="signup-form" method="post" action="/signup">
+        <input type="hidden" name="next" value="{safe_next}" />
+        <label for="full_name">Full Name</label>
+        <input id="full_name" name="full_name" required value="{html.escape(full_name)}"
+          placeholder="Aarav Sharma" />
+        <label for="email">Email</label>
+        <input id="email" type="email" name="email" required autocomplete="email"
+          value="{html.escape(email)}" placeholder="aarav@example.com" />
+        <label for="password">Password (min 8 characters)</label>
+        <div class="pw-wrap">
+          <input id="password" type="password" name="password" required minlength="8"
+            autocomplete="new-password" style="padding-right:58px;" />
+          <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
+        </div>
+        <label for="invite_code">University Student Invite Code (optional)</label>
+        <input id="invite_code" name="invite_code" value="{html.escape(invite_code)}"
+          placeholder="e.g. UNIA-S5-A1B2C3" />
+        <div class="hint">
+          Leave blank for a private Personal Workspace (100 MB free), or enter an admin-issued
+          invite code to also join your university semester.
+        </div>
+        <button type="submit" class="primary">Create Workspace Account</button>
+      </form>"""
+    footer_html = 'Already have an account? <a href="/login">Sign in</a>'
+    return _render_auth_shell(
+        page_title="Create Account",
+        pill="ACADMESS PERSONAL + UNIVERSITY",
+        heading="Create your Acadmess account",
+        subtitle=(
+            "Get a private Personal Workspace to upload PDFs, PPTs, "
+            "and notes for ChatGPT or Claude."
+        ),
+        form_html=form_html,
+        footer_html=footer_html,
+        error=error,
+    )
+
+
+def _render_admin_login_html(error: str | None = None, *, next_url: str = "/") -> str:
+    safe_next = html.escape(_safe_next_url(next_url))
+    form_html = f"""
       <form id="login-form" method="post" action="/admin/login">
         <input type="hidden" name="next" value="{safe_next}" />
         <label for="email">Faculty / Admin Email</label>
@@ -118,33 +247,204 @@ def _render_login_html(error: str | None = None, *, next_url: str = "/") -> str:
           <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
         </div>
         <button type="submit" class="primary" id="submit-btn">Sign In</button>
-      </form>
-      <div class="foot">
-        Students authenticate automatically when connecting Acadmess via ChatGPT OAuth.
-      </div>
-    </div>
-  </div>
-  <script>
-    const pwInput = document.getElementById('password');
-    const toggleBtn = document.getElementById('toggle-pw');
-    toggleBtn.addEventListener('click', () => {{
-      const showing = pwInput.type === 'text';
-      pwInput.type = showing ? 'password' : 'text';
-      toggleBtn.textContent = showing ? 'Show' : 'Hide';
-    }});
-    document.getElementById('login-form').addEventListener('submit', () => {{
-      const btn = document.getElementById('submit-btn');
-      btn.disabled = true;
-      btn.textContent = 'Signing in...';
-    }});
-  </script>
-</body>
-</html>"""
+      </form>"""
+    footer_html = (
+        'Personal user, teacher, or student? <a href="/login">Use the Unified Portal Login</a>'
+    )
+    return _render_auth_shell(
+        page_title="Faculty & Admin Login",
+        pill="FACULTY & ADMIN PORTAL",
+        heading="Acadmess Admin Login",
+        subtitle=(
+            "Manage university courses, units, semester electives, "
+            "document versions, and slide inspection."
+        ),
+        form_html=form_html,
+        footer_html=footer_html,
+        error=error,
+    )
+
+
+@router.get("/login", response_class=HTMLResponse)
+def portal_login_page(next: str = Query(default="/")) -> HTMLResponse:
+    return HTMLResponse(content=_render_portal_login_html(next_url=next))
+
+
+@router.post("/login", response_model=None)
+def portal_login_submit(
+    container: ContainerDep,
+    email: Annotated[str, Form(...)],
+    password: Annotated[str, Form(...)],
+    next: Annotated[str, Form()] = "/",
+) -> HTMLResponse | RedirectResponse:
+    target = _safe_next_url(next)
+    try:
+        with container.session_provider() as session:
+            user = container.user_service.authenticate(session, email=email, password=password)
+            if user is None:
+                raise _AuthFormError("Invalid email or password.", status.HTTP_401_UNAUTHORIZED)
+            if user.role == "personal":
+                container.workspace_service.ensure_personal_workspace(
+                    session, user, settings=container.settings
+                )
+            memberships = container.workspace_service.list_user_workspaces(
+                session, user.id, active_only=True
+            )
+            if not memberships and user.role != "admin":
+                raise _AuthFormError(
+                    "No active workspace membership found for this account.",
+                    status.HTTP_403_FORBIDDEN,
+                )
+            token = create_admin_session_token(
+                user_id=user.id,
+                role=user.role,
+                secret=container.settings.session_secret,
+            )
+    except _AuthFormError as exc:
+        return HTMLResponse(
+            content=_render_portal_login_html(exc.message, next_url=target),
+            status_code=exc.status_code,
+        )
+
+    resp = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
+    _set_session_cookie(resp, token=token, secure=(container.settings.env_mode == "production"))
+    resp.delete_cookie(WORKSPACE_COOKIE_NAME)
+    return resp
+
+
+@router.get("/signup", response_class=HTMLResponse)
+def portal_signup_page(
+    next: str = Query(default="/"), code: str = Query(default="")
+) -> HTMLResponse:
+    return HTMLResponse(content=_render_signup_html(next_url=next, invite_code=code))
+
+
+@router.post("/signup", response_model=None)
+def portal_signup_submit(
+    container: ContainerDep,
+    full_name: Annotated[str, Form(...)],
+    email: Annotated[str, Form(...)],
+    password: Annotated[str, Form(...)],
+    invite_code: Annotated[str, Form()] = "",
+    next: Annotated[str, Form()] = "/",
+) -> HTMLResponse | RedirectResponse:
+    target = _safe_next_url(next)
+    cleaned_code = invite_code.strip()
+    if len(password) < 8:
+        return HTMLResponse(
+            content=_render_signup_html(
+                "Password must be at least 8 characters long.",
+                next_url=target,
+                full_name=full_name,
+                email=email,
+                invite_code=invite_code,
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    selected_ws_id: uuid.UUID | None = None
+    try:
+        with container.session_provider() as session:
+            try:
+                user = container.user_service.create_user(
+                    session,
+                    email=email,
+                    password=password,
+                    full_name=full_name,
+                    role="student" if cleaned_code else "personal",
+                )
+                personal_ws = container.workspace_service.ensure_personal_workspace(
+                    session, user, settings=container.settings
+                )
+                selected_ws_id = personal_ws.id
+                if cleaned_code:
+                    mem = container.workspace_service.redeem_student_invite_code(
+                        session, code=cleaned_code, user=user
+                    )
+                    selected_ws_id = mem.workspace_id
+            except ValueError as exc:
+                code_status = (
+                    status.HTTP_409_CONFLICT
+                    if "already exists" in str(exc).lower()
+                    else status.HTTP_400_BAD_REQUEST
+                )
+                raise _AuthFormError(str(exc), code_status) from exc
+
+            token = create_admin_session_token(
+                user_id=user.id,
+                role=user.role,
+                secret=container.settings.session_secret,
+            )
+    except _AuthFormError as exc:
+        return HTMLResponse(
+            content=_render_signup_html(
+                exc.message,
+                next_url=target,
+                full_name=full_name,
+                email=email,
+                invite_code=invite_code,
+            ),
+            status_code=exc.status_code,
+        )
+
+    resp = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
+    _set_session_cookie(resp, token=token, secure=(container.settings.env_mode == "production"))
+    if selected_ws_id is not None:
+        resp.set_cookie(
+            key=WORKSPACE_COOKIE_NAME,
+            value=str(selected_ws_id),
+            httponly=True,
+            samesite="lax",
+            secure=(container.settings.env_mode == "production"),
+            max_age=43200,
+        )
+    return resp
+
+
+@router.get("/logout")
+@router.post("/logout")
+def portal_logout() -> RedirectResponse:
+    resp = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    resp.delete_cookie(ADMIN_COOKIE_NAME)
+    resp.delete_cookie(WORKSPACE_COOKIE_NAME)
+    return resp
+
+
+@router.post("/portal/switch-workspace")
+def switch_portal_workspace(
+    request: Request,
+    container: ContainerDep,
+    workspace_id: Annotated[str, Form(...)],
+) -> RedirectResponse:
+    ctx: PortalContext = resolve_portal_context(request, container)
+    try:
+        target_id = uuid.UUID(workspace_id.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id."
+        ) from exc
+
+    if not any(ws.id == target_id for ws, _mem in ctx.memberships):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not a member of the requested workspace.",
+        )
+
+    resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    resp.set_cookie(
+        key=WORKSPACE_COOKIE_NAME,
+        value=str(target_id),
+        httponly=True,
+        samesite="lax",
+        secure=(container.settings.env_mode == "production"),
+        max_age=43200,
+    )
+    return resp
 
 
 @router.get("/admin/login", response_class=HTMLResponse)
 def admin_login_page(next: str = Query(default="/")) -> HTMLResponse:
-    return HTMLResponse(content=_render_login_html(next_url=next))
+    return HTMLResponse(content=_render_admin_login_html(next_url=next))
 
 
 @router.post("/admin/login", response_model=None)
@@ -159,12 +459,12 @@ def admin_login_submit(
         user = container.user_service.authenticate(session, email=email, password=password)
         if user is None:
             return HTMLResponse(
-                content=_render_login_html("Invalid email or password.", next_url=target),
+                content=_render_admin_login_html("Invalid email or password.", next_url=target),
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
         if user.role != "admin":
             return HTMLResponse(
-                content=_render_login_html(
+                content=_render_admin_login_html(
                     "Admin privileges required to access the faculty dashboard.",
                     next_url=target,
                 ),
@@ -177,14 +477,8 @@ def admin_login_submit(
         )
 
     resp = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
-    resp.set_cookie(
-        key=ADMIN_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        secure=(container.settings.env_mode == "production"),
-        max_age=43200,
-    )
+    _set_session_cookie(resp, token=token, secure=(container.settings.env_mode == "production"))
+    resp.delete_cookie(WORKSPACE_COOKIE_NAME)
     return resp
 
 
@@ -193,4 +487,5 @@ def admin_login_submit(
 def admin_logout() -> RedirectResponse:
     resp = RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
     resp.delete_cookie(ADMIN_COOKIE_NAME)
+    resp.delete_cookie(WORKSPACE_COOKIE_NAME)
     return resp

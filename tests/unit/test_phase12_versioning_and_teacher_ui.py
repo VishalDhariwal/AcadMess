@@ -234,7 +234,7 @@ def test_document_versioning_staging_publish_and_rollback(tmp_path: Path) -> Non
         # Admin login supports ?next= redirect (and ignores external // redirects)
         redir_resp = client.get("/ui/documents/" + str(uuid.uuid4()), follow_redirects=False)
         assert redir_resp.status_code == 303
-        assert redir_resp.headers["location"].startswith("/admin/login?next=/ui/documents/")
+        assert redir_resp.headers["location"].startswith("/login?next=/ui/documents/")
 
         login = client.post(
             "/admin/login",

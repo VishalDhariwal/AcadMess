@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from acadmess.api.deps import AdminApiDep
+from acadmess.api.deps import PortalApiDep, PortalContext
 from acadmess.api.schemas import (
     AssetOut,
     AssetUpdate,
@@ -27,6 +27,34 @@ from acadmess.storage.base import document_source_key
 router = APIRouter(prefix="/api", tags=["documents"])
 
 ALLOWED_EXTENSIONS = {".pdf", ".pptx", ".docx"}
+
+
+def _get_scoped_document(
+    ctx: PortalContext,
+    session,
+    document_id: uuid.UUID,
+    *,
+    write: bool = False,
+    options: tuple = (),
+) -> Document:
+    stmt = (
+        select(Document)
+        .options(selectinload(Document.subject), *options)
+        .where(Document.id == document_id)
+    )
+    doc = session.scalar(stmt)
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id} not found.",
+        )
+    ctx.assert_subject_access(doc.subject, write=write)
+    if not ctx.include_unpublished and not getattr(doc, "is_published", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Draft documents are not accessible.",
+        )
+    return doc
 
 
 def _doc_to_out(doc: Document) -> DocumentOut:
@@ -87,7 +115,7 @@ def _enforce_upload_quota(container, session, subject: Subject | None, incoming_
 
 
 def _enqueue_upload_job(
-    container,
+    ctx: PortalContext,
     *,
     filename: str,
     payload: bytes,
@@ -103,6 +131,12 @@ def _enqueue_upload_job(
     embed: bool,
     force: bool,
 ) -> JSONResponse:
+    if not ctx.can_edit_courses:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor, owner, or admin privileges required to upload documents.",
+        )
+    container = ctx.container
     storage = container.get_storage()
     ext = Path(filename).suffix.lower()
     with tempfile.TemporaryDirectory(prefix="acadmess_stage_") as tmp_dir:
@@ -121,24 +155,18 @@ def _enqueue_upload_job(
     with container.session_provider() as session:
         parent_doc: Document | None = None
         if parent_document_id is not None:
-            parent_doc = session.scalar(
-                select(Document).where(Document.id == parent_document_id)
+            parent_doc = _get_scoped_document(
+                ctx, session, parent_document_id, write=True
             )
-            if parent_doc is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Parent document {parent_document_id} not found.",
-                )
             subject = parent_doc.subject
         else:
             subject = container.course_service.get_subject_by_code(
-                session, subject_code, university=university
+                session,
+                subject_code,
+                university=None if ctx.is_workspace_scoped else university,
+                workspace_id=ctx.active_workspace_id,
             )
-            if subject is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Subject {subject_code!r} not found.",
-                )
+            ctx.assert_subject_access(subject, write=True)
 
         unit = None
         if unit_order is not None:
@@ -222,6 +250,7 @@ def _enqueue_upload_job(
             parent_document_id=parent_document_id,
             source_storage_key=src_key,
             source_filename=filename,
+            workspace_id=getattr(subject, "workspace_id", None),
             render_pages=render_pages,
             embed=embed,
             force=force,
@@ -275,18 +304,26 @@ def _media_type_for_key(key: str) -> str:
 
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(
-    container: AdminApiDep,
+    ctx: PortalApiDep,
     subject_code: str | None = None,
 ) -> list[DocumentOut]:
-    with container.session_provider() as session:
+    with ctx.container.session_provider() as session:
         stmt = select(Document).order_by(Document.doc_order.asc(), Document.title.asc())
+        if ctx.is_workspace_scoped:
+            stmt = stmt.where(Document.workspace_id == ctx.active_workspace_id)
+        if ctx.allowed_subject_ids is not None:
+            if not ctx.allowed_subject_ids:
+                return []
+            stmt = stmt.where(Document.subject_id.in_(ctx.allowed_subject_ids))
+        if not ctx.include_unpublished:
+            stmt = stmt.where(Document.is_published.is_(True))
         if subject_code:
-            subj = container.course_service.get_subject_by_code(session, subject_code)
-            if subj is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Subject {subject_code!r} not found.",
-                )
+            subj = ctx.container.course_service.get_subject_by_code(
+                session,
+                subject_code,
+                workspace_id=ctx.active_workspace_id,
+            )
+            ctx.assert_subject_access(subj, write=False)
             stmt = stmt.where(Document.subject_id == subj.id)
         docs = session.scalars(stmt).all()
         return [_doc_to_out(d) for d in docs]
@@ -298,7 +335,7 @@ def list_documents(
     status_code=status.HTTP_201_CREATED,
 )
 def upload_document(
-    container: AdminApiDep,
+    ctx: PortalApiDep,
     file: Annotated[UploadFile, File(...)],
     subject_code: Annotated[str, Form(...)],
     university: Annotated[str | None, Form()] = None,
@@ -313,10 +350,15 @@ def upload_document(
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
+    if not ctx.can_edit_courses:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor, owner, or admin privileges required to upload documents.",
+        )
     filename, payload = _read_validated_upload(file)
     if async_mode:
         return _enqueue_upload_job(
-            container,
+            ctx,
             filename=filename,
             payload=payload,
             subject_code=subject_code,
@@ -332,21 +374,35 @@ def upload_document(
             force=force,
         )
 
+    container = ctx.container
     service = container.get_ingestion_service(with_embeddings=embed)
     with tempfile.TemporaryDirectory(prefix="acadmess_upload_") as tmp_dir:
         staged = Path(tmp_dir) / filename
         staged.write_bytes(payload)
         with container.session_provider() as session:
-            subj = container.course_service.get_subject_by_code(
-                session, subject_code, university=university
-            )
+            if parent_document_id is not None:
+                pdoc = _get_scoped_document(ctx, session, parent_document_id, write=True)
+                subj = pdoc.subject
+            else:
+                subj = container.course_service.get_subject_by_code(
+                    session,
+                    subject_code,
+                    university=None if ctx.is_workspace_scoped else university,
+                    workspace_id=ctx.active_workspace_id,
+                )
+                ctx.assert_subject_access(subj, write=True)
             _enforce_upload_quota(container, session, subj, len(payload))
             try:
                 return service.ingest_file(
                     session,
                     staged,
-                    subject_code=subject_code,
-                    university=university,
+                    subject_code=subj.code if subj else subject_code,
+                    university=subj.university if subj else university,
+                    workspace_id=(
+                        getattr(subj, "workspace_id", None)
+                        if subj
+                        else ctx.active_workspace_id
+                    ),
                     unit_order=unit_order,
                     doc_type=doc_type,
                     doc_order=doc_order,
@@ -374,7 +430,7 @@ def upload_document(
 )
 def upload_document_version(
     document_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
     file: Annotated[UploadFile, File(...)],
     title: Annotated[str | None, Form()] = None,
     async_mode: Annotated[bool, Form()] = False,
@@ -383,10 +439,15 @@ def upload_document_version(
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
     """Upload a new Draft version of an existing document without touching the live version."""
+    if not ctx.can_edit_courses:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor, owner, or admin privileges required to upload versions.",
+        )
     filename, payload = _read_validated_upload(file)
     if async_mode:
         return _enqueue_upload_job(
-            container,
+            ctx,
             filename=filename,
             payload=payload,
             subject_code="",
@@ -402,17 +463,13 @@ def upload_document_version(
             force=force,
         )
 
+    container = ctx.container
     service = container.get_ingestion_service(with_embeddings=embed)
     with tempfile.TemporaryDirectory(prefix="acadmess_version_") as tmp_dir:
         staged = Path(tmp_dir) / filename
         staged.write_bytes(payload)
         with container.session_provider() as session:
-            parent_doc = session.scalar(select(Document).where(Document.id == document_id))
-            if parent_doc is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Document {document_id} not found.",
-                )
+            parent_doc = _get_scoped_document(ctx, session, document_id, write=True)
             _enforce_upload_quota(container, session, parent_doc.subject, len(payload))
             try:
                 return service.ingest_file(
@@ -420,6 +477,7 @@ def upload_document_version(
                     staged,
                     subject_code=parent_doc.subject.code,
                     university=parent_doc.subject.university,
+                    workspace_id=getattr(parent_doc.subject, "workspace_id", None),
                     doc_type=parent_doc.doc_type,
                     doc_order=parent_doc.doc_order,
                     title=title or parent_doc.title,
@@ -442,39 +500,32 @@ def upload_document_version(
 @router.get("/documents/{document_id}/versions", response_model=list[DocumentOut])
 def list_document_versions(
     document_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> list[DocumentOut]:
     """List all versions in the same version group (newest first)."""
-    with container.session_provider() as session:
-        doc = session.scalar(select(Document).where(Document.id == document_id))
-        if doc is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document {document_id} not found.",
-            )
+    with ctx.container.session_provider() as session:
+        doc = _get_scoped_document(ctx, session, document_id, write=False)
         group_id = getattr(doc, "version_group_id", None)
         if group_id is None:
             return [_doc_to_out(doc)]
-        versions = session.scalars(
+        stmt = (
             select(Document)
             .where(Document.version_group_id == group_id)
             .order_by(Document.version_number.desc(), Document.created_at.desc())
-        ).all()
+        )
+        if not ctx.include_unpublished:
+            stmt = stmt.where(Document.is_published.is_(True))
+        versions = session.scalars(stmt).all()
         return [_doc_to_out(v) for v in versions]
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> DocumentOut:
-    with container.session_provider() as session:
-        doc = session.scalar(select(Document).where(Document.id == document_id))
-        if doc is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document {document_id} not found.",
-            )
+    with ctx.container.session_provider() as session:
+        doc = _get_scoped_document(ctx, session, document_id, write=False)
         return _doc_to_out(doc)
 
 
@@ -482,15 +533,10 @@ def get_document(
 def update_document(
     document_id: uuid.UUID,
     payload: DocumentUpdate,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> DocumentOut:
-    with container.session_provider() as session:
-        doc = session.scalar(select(Document).where(Document.id == document_id))
-        if doc is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document {document_id} not found.",
-            )
+    with ctx.container.session_provider() as session:
+        doc = _get_scoped_document(ctx, session, document_id, write=True)
         if "unit_id" in payload.model_fields_set:
             doc.unit_id = payload.unit_id
         if payload.doc_order is not None:
@@ -506,20 +552,17 @@ def update_document(
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(
     document_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> Response:
-    storage = container.get_storage()
-    with container.session_provider() as session:
-        doc = session.scalar(
-            select(Document)
-            .options(selectinload(Document.pages).selectinload(Page.visual_assets))
-            .where(Document.id == document_id)
+    storage = ctx.container.get_storage()
+    with ctx.container.session_provider() as session:
+        doc = _get_scoped_document(
+            ctx,
+            session,
+            document_id,
+            write=True,
+            options=(selectinload(Document.pages).selectinload(Page.visual_assets),),
         )
-        if doc is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document {document_id} not found.",
-            )
 
         keys_to_delete: list[str] = [doc.source_storage_key]
         for page in doc.pages:
@@ -551,26 +594,30 @@ def delete_document(
 )
 def reprocess_document(
     document_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
     render_pages: bool = True,
     embed: bool = True,
     async_mode: bool = False,
 ) -> IngestionResult | JSONResponse:
+    if not ctx.can_edit_courses:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor, owner, or admin privileges required to reprocess documents.",
+        )
+    container = ctx.container
     storage = container.get_storage()
     service = container.get_ingestion_service(with_embeddings=embed)
     with container.session_provider() as session:
-        doc = session.scalar(
-            select(Document)
-            .options(selectinload(Document.subject), selectinload(Document.unit))
-            .where(Document.id == document_id)
+        doc = _get_scoped_document(
+            ctx,
+            session,
+            document_id,
+            write=True,
+            options=(selectinload(Document.unit),),
         )
-        if doc is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document {document_id} not found.",
-            )
         subj_code = doc.subject.code
         uni = doc.subject.university
+        ws_id = getattr(doc.subject, "workspace_id", None)
         unit_order = doc.unit.unit_order if doc.unit else None
         doc_type = doc.doc_type
         doc_order = doc.doc_order
@@ -593,6 +640,7 @@ def reprocess_document(
                 document_id=doc.id,
                 subject_code=subj_code,
                 university=uni,
+                workspace_id=ws_id,
                 unit_order=unit_order,
                 doc_type=doc_type,
                 doc_order=doc_order,
@@ -625,6 +673,7 @@ def reprocess_document(
                 staged,
                 subject_code=subj_code,
                 university=uni,
+                workspace_id=ws_id,
                 unit_order=unit_order,
                 doc_type=doc_type,
                 doc_order=doc_order,
@@ -638,34 +687,50 @@ def reprocess_document(
 
 @router.get("/jobs", response_model=list[IngestionJobOut])
 def list_ingestion_jobs(
-    container: AdminApiDep,
+    ctx: PortalApiDep,
     limit: int = 20,
     document_id: uuid.UUID | None = None,
 ) -> list[IngestionJobOut]:
-    """List recent background ingestion jobs."""
-    with container.session_provider() as session:
+    """List recent background ingestion jobs scoped to the active workspace."""
+    with ctx.container.session_provider() as session:
         stmt = (
             select(IngestionJob)
-            .options(selectinload(IngestionJob.document))
+            .options(selectinload(IngestionJob.document).selectinload(Document.subject))
             .order_by(IngestionJob.created_at.desc())
             .limit(max(1, min(limit, 100)))
         )
         if document_id is not None:
             stmt = stmt.where(IngestionJob.document_id == document_id)
         jobs = session.scalars(stmt).all()
-        return [_job_to_out(j, getattr(j, "document", None)) for j in jobs]
+        filtered: list[IngestionJobOut] = []
+        for j in jobs:
+            jdoc = getattr(j, "document", None)
+            if jdoc is not None and (
+                ctx.is_workspace_scoped or ctx.allowed_subject_ids is not None
+            ):
+                if getattr(jdoc, "subject", None) is None:
+                    continue
+                if ctx.is_workspace_scoped and jdoc.workspace_id != ctx.active_workspace_id:
+                    continue
+                if (
+                    ctx.allowed_subject_ids is not None
+                    and jdoc.subject_id not in ctx.allowed_subject_ids
+                ):
+                    continue
+            filtered.append(_job_to_out(j, jdoc))
+        return filtered
 
 
 @router.get("/jobs/{job_id}", response_model=IngestionJobOut)
 def get_ingestion_job(
     job_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> IngestionJobOut:
     """Return status and progress stage for a single IngestionJob."""
-    with container.session_provider() as session:
+    with ctx.container.session_provider() as session:
         job = session.scalar(
             select(IngestionJob)
-            .options(selectinload(IngestionJob.document))
+            .options(selectinload(IngestionJob.document).selectinload(Document.subject))
             .where(IngestionJob.id == job_id)
         )
         if job is None:
@@ -673,22 +738,41 @@ def get_ingestion_job(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"IngestionJob {job_id} not found.",
             )
-        return _job_to_out(job, getattr(job, "document", None))
+        jdoc = getattr(job, "document", None)
+        if jdoc is not None and (ctx.is_workspace_scoped or ctx.allowed_subject_ids is not None):
+            ctx.assert_subject_access(getattr(jdoc, "subject", None), write=False)
+        return _job_to_out(job, jdoc)
 
 
 @router.get("/pages/{page_id}/image")
 def get_page_image(
     page_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> Response:
-    storage = container.get_storage()
-    with container.session_provider() as session:
-        page = session.scalar(select(Page).where(Page.id == page_id))
+    storage = ctx.container.get_storage()
+    with ctx.container.session_provider() as session:
+        page = session.scalar(
+            select(Page)
+            .options(selectinload(Page.document).selectinload(Document.subject))
+            .where(Page.id == page_id)
+        )
         if page is None or not page.rendered_image_key:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Rendered image not found for page {page_id}.",
             )
+        pdoc = getattr(page, "document", None)
+        if (
+            ctx.is_workspace_scoped
+            or ctx.allowed_subject_ids is not None
+            or not ctx.can_edit_courses
+        ):
+            ctx.assert_subject_access(getattr(pdoc, "subject", None), write=False)
+            if not ctx.include_unpublished and not getattr(pdoc, "is_published", True):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Draft slide images are not accessible.",
+                )
         key = page.rendered_image_key
     data = storage.read_bytes(key)
     return Response(content=data, media_type=_media_type_for_key(key))
@@ -697,16 +781,37 @@ def get_page_image(
 @router.get("/assets/{asset_id}/image")
 def get_asset_image(
     asset_id: uuid.UUID,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> Response:
-    storage = container.get_storage()
-    with container.session_provider() as session:
-        asset = session.scalar(select(VisualAsset).where(VisualAsset.id == asset_id))
+    storage = ctx.container.get_storage()
+    with ctx.container.session_provider() as session:
+        asset = session.scalar(
+            select(VisualAsset)
+            .options(
+                selectinload(VisualAsset.page)
+                .selectinload(Page.document)
+                .selectinload(Document.subject)
+            )
+            .where(VisualAsset.id == asset_id)
+        )
         if asset is None or not asset.image_storage_key:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Asset image not found for {asset_id}.",
             )
+        if (
+            ctx.is_workspace_scoped
+            or ctx.allowed_subject_ids is not None
+            or not ctx.can_edit_courses
+        ):
+            apage = getattr(asset, "page", None)
+            adoc = getattr(apage, "document", None) if apage is not None else None
+            ctx.assert_subject_access(getattr(adoc, "subject", None), write=False)
+            if not ctx.include_unpublished and not getattr(adoc, "is_published", True):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Draft asset images are not accessible.",
+                )
         key = asset.image_storage_key
     data = storage.read_bytes(key)
     return Response(content=data, media_type=_media_type_for_key(key))
@@ -716,15 +821,33 @@ def get_asset_image(
 def update_asset(
     asset_id: uuid.UUID,
     payload: AssetUpdate,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> AssetOut:
-    with container.session_provider() as session:
-        asset = session.scalar(select(VisualAsset).where(VisualAsset.id == asset_id))
+    if not ctx.can_edit_courses:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor, owner, or admin privileges required to edit visual assets.",
+        )
+    with ctx.container.session_provider() as session:
+        asset = session.scalar(
+            select(VisualAsset)
+            .options(
+                selectinload(VisualAsset.page)
+                .selectinload(Page.document)
+                .selectinload(Document.subject)
+            )
+            .where(VisualAsset.id == asset_id)
+        )
         if asset is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"VisualAsset {asset_id} not found.",
             )
+        if ctx.is_workspace_scoped or ctx.allowed_subject_ids is not None:
+            apage = getattr(asset, "page", None)
+            adoc = getattr(apage, "document", None) if apage is not None else None
+            ctx.assert_subject_access(getattr(adoc, "subject", None), write=True)
+
         if payload.asset_type is not None:
             asset.asset_type = payload.asset_type
         if "title" in payload.model_fields_set:
@@ -743,7 +866,7 @@ def update_asset(
                 if p and p.strip()
             ]
             if text_parts:
-                embedder = container.get_embedding_provider()
+                embedder = ctx.container.get_embedding_provider()
                 asset.embedding = embedder.embed_documents(["\n".join(text_parts)])[0]
 
         session.flush()
@@ -763,19 +886,21 @@ def update_asset(
 @router.get("/subjects/{code}/documents", response_model=list[DocumentOut])
 def list_subject_documents(
     code: str,
-    container: AdminApiDep,
+    ctx: PortalApiDep,
 ) -> list[DocumentOut]:
-    with container.session_provider() as session:
-        subj = session.scalar(
-            select(Subject)
-            .options(selectinload(Subject.documents))
-            .where(Subject.code == code.strip().upper())
+    with ctx.container.session_provider() as session:
+        subj = ctx.container.course_service.get_subject_by_code(
+            session,
+            code,
+            workspace_id=ctx.active_workspace_id,
         )
-        if subj is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=f"Subject {code!r} not found."
-            )
+        ctx.assert_subject_access(subj, write=False)
+        docs = [
+            d
+            for d in subj.documents
+            if ctx.include_unpublished or getattr(d, "is_published", True)
+        ]
         return [
             _doc_to_out(d)
-            for d in sorted(subj.documents, key=lambda doc: (doc.doc_order, doc.title))
+            for d in sorted(docs, key=lambda doc: (doc.doc_order, doc.title))
         ]
