@@ -416,13 +416,21 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     assert len(state["workspaces"]) == 1
     assert state["workspaces"][0].kind == "personal"
 
-    # Portal renders Personal Workspace UI, quota pill, and MCP setup card (no Uni tabs)
+    # Portal renders Personal Workspace SaaS Dashboard, quota card, and separate routes
     dash_a = client_a.get("/")
     assert dash_a.status_code == 200
-    assert "Connect to ChatGPT / Claude" in dash_a.text
-    assert "https://acadmess.example.com/mcp/" in dash_a.text
-    assert "/ 100.0 MB" in dash_a.text
-    assert "Curriculum &amp; Electives" not in dash_a.text
+    assert "Welcome back, Alice" in dash_a.text
+    assert "/ 100 MB" in dash_a.text
+    assert "Connect LLM" in dash_a.text
+    assert "Semester Curriculum" not in dash_a.text
+    assert client_a.get("/ui/curriculum").status_code == 403
+    assert client_a.get("/ui/members").status_code == 403
+    assert client_a.get("/ui/invites").status_code == 403
+
+    conn_a = client_a.get("/ui/connect")
+    assert conn_a.status_code == 200
+    assert "Connect to ChatGPT or Claude" in conn_a.text
+    assert "https://acadmess.example.com/mcp/" in conn_a.text
 
     # User A creates personal subject and uploads a PDF
     subj_a = client_a.post("/api/subjects", json={"code": "ML101", "name": "My ML Notes"})

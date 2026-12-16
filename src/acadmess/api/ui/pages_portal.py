@@ -1,0 +1,1033 @@
+"""Separate-route SaaS portal pages (Dashboard, Subjects, Materials, Connect, Settings, Admin)."""
+
+from fastapi import APIRouter, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
+
+from acadmess.api.deps import PortalContext, PortalUiDep
+from acadmess.api.ui.components import (
+    esc,
+    fmt_date,
+    render_app_shell,
+    subject_color_class,
+)
+from acadmess.api.ui.data import (
+    PortalSnapshot,
+    doc_version_num,
+    is_doc_published,
+    load_portal_snapshot,
+)
+from acadmess.api.ui.icons import (
+    file_ext_badge,
+    icon_book,
+    icon_check,
+    icon_database,
+    icon_dots,
+    icon_file,
+    icon_layers,
+    icon_link,
+    icon_plus,
+    icon_upload,
+)
+
+router = APIRouter(tags=["portal-ui"])
+
+
+def _render_page(
+    ctx: PortalContext,
+    snap: PortalSnapshot,
+    *,
+    title: str,
+    active_nav: str,
+    body_html: str,
+    search_query: str = "",
+    extra_script: str = "",
+) -> HTMLResponse:
+    html_doc = render_app_shell(
+        ctx,
+        title=title,
+        active_nav=active_nav,
+        body_html=body_html,
+        quota=snap.quota,
+        units_map=snap.units_map,
+        doc_versions=snap.doc_versions,
+        subject_options_html=snap.subject_options_html,
+        default_uni=snap.default_uni,
+        uni_readonly=snap.uni_readonly,
+        search_query=search_query,
+        extra_script=extra_script,
+    )
+    return HTMLResponse(content=html_doc)
+
+
+def _render_subject_cards(
+    ctx: PortalContext, snap: PortalSnapshot, *, limit: int | None = None
+) -> str:
+    items = snap.subjects[:limit] if limit is not None else snap.subjects
+    if not items:
+        add_btn = (
+            '<button type="button" class="btn btn-primary" '
+            'onclick="openModal(\'subject-modal\')">+ Add Subject</button>'
+            if ctx.can_create_subject
+            else ""
+        )
+        return (
+            '<div class="card card-pad" style="text-align:center;padding:34px 20px;">'
+            '<div style="font-weight:700;margin-bottom:4px;">No subjects yet</div>'
+            '<div style="color:var(--muted);font-size:0.88rem;margin-bottom:14px;">'
+            "Create your first subject to organize lecture slides, PDFs, and notes."
+            "</div>"
+            f"{add_btn}</div>"
+        )
+
+    cards: list[str] = []
+    for idx, s in enumerate(items):
+        s_docs = snap.docs_by_subj.get(s.id, [])
+        s_units = snap.units_by_subj.get(s.id, [])
+        s_offs = snap.offerings_by_subj.get(s.id, [])
+        doc_word = "document" if len(s_docs) == 1 else "documents"
+        sem_badges = "".join(
+            f'<span class="badge type">{esc(o.program)} Sem {o.semester}</span>'
+            for o in s_offs[:2]
+        )
+        preview_chip = ""
+        if s_docs:
+            latest = s_docs[0]
+            preview_chip = (
+                f'<div class="subj-preview">'
+                f"{icon_file(13)}<span>{esc(latest.source_filename)}</span></div>"
+            )
+        else:
+            preview_chip = (
+                '<div style="font-size:0.78rem;color:var(--muted);">No files uploaded yet</div>'
+            )
+
+        blob = f"{s.code} {s.name} {s.term or ''} {s.university}".lower()
+        cards.append(
+            f"""
+<div class="subject-card search-item" data-search="{esc(blob)}">
+  <div>
+    <div class="subj-top">
+      <div class="stat-ico {subject_color_class(idx)}">{icon_book(19)}</div>
+      <div style="min-width:0;">
+        <h3 class="subj-title">{esc(s.code)} &mdash; {esc(s.name)}</h3>
+        <div class="subj-meta">
+          {len(s_docs)} {doc_word} uploaded &middot; {len(s_units)} units &middot; Active
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      {sem_badges}{preview_chip}
+    </div>
+  </div>
+  <div class="subj-foot">
+    <span style="font-size:0.77rem;color:var(--muted);">{esc(s.term or s.university)}</span>
+    <a class="btn btn-outline btn-sm" href="/ui/subjects/{s.id}">View subject &rarr;</a>
+  </div>
+</div>"""
+        )
+    return f'<div class="subject-grid">{"".join(cards)}</div>'
+
+
+def _render_materials_card(
+    ctx: PortalContext,
+    snap: PortalSnapshot,
+    *,
+    title: str = "Recent Materials",
+    limit: int | None = None,
+    show_status_filter: bool = False,
+    footer_link: str = "",
+) -> str:
+    docs = snap.docs[:limit] if limit is not None else snap.docs
+    rows: list[str] = []
+    for doc in docs:
+        pub = is_doc_published(doc)
+        ver = doc_version_num(doc)
+        ext = "pptx" if doc.source_filename.lower().endswith(".pptx") else (
+            "docx" if doc.source_filename.lower().endswith(".docx") else "pdf"
+        )
+        status_pill = (
+            f'<span class="badge pub">{icon_check(12)} Published</span>'
+            if pub
+            else '<span class="badge draft">Draft</span>'
+        )
+        next_pub = "false" if pub else "true"
+        pub_lbl = "Unpublish" if pub else "Publish"
+
+        if ctx.can_edit_courses:
+            name_html = (
+                f'<a href="/ui/documents/{doc.id}" style="font-weight:600;color:var(--text);">'
+                f"{esc(doc.title)}</a>"
+                f'<div style="font-size:0.76rem;color:var(--muted);">'
+                f"{esc(doc.source_filename)}</div>"
+            )
+            action_html = f"""
+<div class="row-menu-wrap">
+  <button type="button" class="icon-btn" onclick="toggleRowMenu(this)"
+    aria-label="Material actions">{icon_dots()}</button>
+  <div class="row-menu-pop">
+    <a class="popover-item" href="/ui/documents/{doc.id}">Inspect Slides</a>
+    <button type="button" class="popover-item"
+      onclick="toggleDocPublish('{doc.id}', {next_pub})">{pub_lbl}</button>
+    <button type="button" class="popover-item"
+      onclick="openUploadModal('{esc(doc.subject.code)}',
+        '{esc(doc.subject.university)}', '{doc.id}')">
+      + Upload New Version</button>
+    <button type="button" class="popover-item danger"
+      onclick="deleteDoc('{doc.id}', '{esc(doc.title)}')">Delete</button>
+  </div>
+</div>"""
+        else:
+            name_html = (
+                f'<span style="font-weight:600;">{esc(doc.title)}</span>'
+                f'<div style="font-size:0.76rem;color:var(--muted);">'
+                f"{esc(doc.source_filename)}</div>"
+            )
+            action_html = '<span class="badge">Read-only</span>'
+
+        blob = (
+            f"{doc.title} {doc.source_filename} {doc.subject.code} "
+            f"{doc.subject.name} {doc.doc_type}"
+        ).lower()
+        rows.append(
+            f"""
+<tr class="mat-row search-item" data-doc-type="{esc(doc.doc_type.lower())}"
+    data-ext="{ext}" data-status="{'published' if pub else 'draft'}" data-search="{esc(blob)}">
+  <td>
+    <div style="display:flex;align-items:center;gap:10px;">
+      {file_ext_badge(doc.source_filename)}
+      <div>{name_html}</div>
+    </div>
+  </td>
+  <td>{esc(doc.subject.name)} ({esc(doc.subject.code)})</td>
+  <td><span class="badge type">{esc(doc.doc_type.title())}</span></td>
+  <td><span class="badge ver">v{ver}</span></td>
+  <td>{status_pill}</td>
+  <td style="color:var(--muted);font-size:0.83rem;">{esc(fmt_date(doc.created_at))}</td>
+  <td style="text-align:right;">{action_html}</td>
+</tr>"""
+        )
+
+    tbody = "".join(rows) if rows else (
+        "<tr><td colspan='7' style='text-align:center;color:var(--muted);padding:26px;'>"
+        "No materials uploaded yet.</td></tr>"
+    )
+    status_sel = (
+        '<select id="mat-status-filter" class="form-select" '
+        'style="width:auto;padding:5px 10px;font-size:0.82rem;">'
+        '<option value="">All Statuses</option>'
+        '<option value="published">Published</option>'
+        '<option value="draft">Draft</option></select>'
+        if show_status_filter
+        else ""
+    )
+
+    return f"""
+<div class="section-hdr">
+  <h2 class="section-title">{esc(title)}</h2>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div class="seg-pills" id="mat-type-pills">
+      <button type="button" class="seg-pill active" data-mat-filter="all">All</button>
+      <button type="button" class="seg-pill" data-mat-filter="slides">Slides</button>
+      <button type="button" class="seg-pill" data-mat-filter="pdf">PDFs</button>
+      <button type="button" class="seg-pill" data-mat-filter="docx">Docs</button>
+    </div>
+    {status_sel}
+    <div class="search-shell" style="width:210px;">
+      <span class="search-ico">{icon_book(0) if False else ""}</span>
+      <input id="mat-inline-search" class="inline-search" style="padding-left:12px;"
+        type="search" placeholder="Search materials..." />
+    </div>
+  </div>
+</div>
+<div class="card" style="overflow-x:auto;">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Name</th><th>Subject</th><th>Type</th><th>Version</th>
+        <th>Status</th><th>Uploaded</th><th style="text-align:right;"></th>
+      </tr>
+    </thead>
+    <tbody>{tbody}</tbody>
+  </table>
+  {footer_link}
+</div>"""
+
+
+_MATERIALS_FILTER_JS = """
+let activeMatFilter = 'all';
+function applyMaterialFilters() {
+  const inlineQ = (document.getElementById('mat-inline-search')?.value || '').trim().toLowerCase();
+  const topQ = (document.getElementById('global-search-input')?.value || '').trim().toLowerCase();
+  const q = inlineQ || topQ;
+  const st = document.getElementById('mat-status-filter')?.value || '';
+  document.querySelectorAll('tr.mat-row').forEach(tr => {
+    const matchQ = !q || (tr.dataset.search || '').includes(q);
+    const f = activeMatFilter;
+    const matchType =
+      f === 'all' ||
+      (f === 'slides' && (tr.dataset.docType === 'slides' || tr.dataset.ext === 'pptx')) ||
+      (f === 'pdf' && tr.dataset.ext === 'pdf') ||
+      (f === 'docx' && tr.dataset.ext === 'docx');
+    const matchSt = !st || tr.dataset.status === st;
+    tr.style.display = (matchQ && matchType && matchSt) ? '' : 'none';
+  });
+}
+window.applyPageSearch = (q) => {
+  document.querySelectorAll('.subject-card.search-item').forEach(card => {
+    card.style.display = (!q || (card.dataset.search || '').includes(q)) ? '' : 'none';
+  });
+  applyMaterialFilters();
+};
+document.querySelectorAll('#mat-type-pills .seg-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#mat-type-pills .seg-pill').forEach(
+      b => b.classList.remove('active')
+    );
+    btn.classList.add('active');
+    activeMatFilter = btn.dataset.matFilter || 'all';
+    applyMaterialFilters();
+  });
+});
+document.getElementById('mat-inline-search')?.addEventListener('input', applyMaterialFilters);
+document.getElementById('mat-status-filter')?.addEventListener('change', applyMaterialFilters);
+"""
+
+
+@router.get("/", response_class=HTMLResponse)
+def portal_dashboard(ctx: PortalUiDep) -> HTMLResponse:
+    snap = load_portal_snapshot(ctx)
+    first_name = "there"
+    if ctx.user and ctx.user.full_name.strip():
+        first_name = ctx.user.full_name.strip().split()[0]
+    elif ctx.user is None:
+        first_name = "Admin"
+
+    active_ws = ctx.active_workspace
+    is_teacher = active_ws is not None and active_ws.kind == "university" and ctx.role == "teacher"
+    is_student = active_ws is not None and active_ws.kind == "university" and ctx.role == "student"
+
+    subtitle = "Manage your subjects and study materials."
+    role_banner = ""
+    if is_teacher and active_ws is not None:
+        subtitle = f"Manage your assigned subjects in {active_ws.name}."
+    elif is_student and ctx.active_membership is not None:
+        subtitle = (
+            f"Read-only enrolled courses for "
+            f"{ctx.active_membership.program or 'your program'} "
+            f"(Sem {ctx.active_membership.current_semester or '—'})."
+        )
+        role_banner = (
+            f'<div class="hint-banner"><strong>Student View</strong> &middot; '
+            f'Program: <strong>{esc(ctx.active_membership.program or "—")}</strong> &middot; '
+            f'Semester: <strong>Sem {esc(ctx.active_membership.current_semester or "—")}</strong>. '
+            f"Showing only published materials authorized for your current semester.</div>"
+        )
+
+    ctas: list[str] = []
+    if ctx.can_edit_courses:
+        ctas.append(
+            f'<button type="button" class="btn btn-primary" '
+            f'onclick="openUploadModal()">{icon_upload(15)}<span>Upload Material</span></button>'
+        )
+    if ctx.can_create_subject:
+        ctas.append(
+            f'<button type="button" class="btn btn-outline" '
+            f'onclick="openModal(\'subject-modal\')">{icon_plus(15)}'
+            f"<span>Add Subject</span></button>"
+        )
+    ctas.append(
+        f'<a class="btn btn-outline" href="/ui/connect">'
+        f"{icon_link(15)}<span>Connect LLM</span></a>"
+    )
+
+    fourth_kpi = (
+        f'<div class="kpi-cell"><div class="stat-ico ico-slate">{icon_database(19)}</div>'
+        f'<div><div class="kpi-val">{snap.quota.used_mb} / {snap.quota.max_mb:g} MB</div>'
+        f'<div class="kpi-sub">{snap.quota.percent_used}% Storage used</div></div></div>'
+        if snap.quota is not None
+        else f'<div class="kpi-cell"><div class="stat-ico ico-amber">{icon_file(19)}</div>'
+        f'<div><div class="kpi-val">{snap.draft_count} Draft</div>'
+        f'<div class="kpi-sub">Staged versions</div></div></div>'
+    )
+
+    pub_word = "Published Doc" if snap.published_count == 1 else "Published Docs"
+    new_subj_link = (
+        '<button type="button" class="text-action" onclick="openModal(\'subject-modal\')">'
+        "+ New</button>"
+        if ctx.can_create_subject
+        else '<a class="text-action" href="/ui/subjects">View all &rarr;</a>'
+    )
+    more_mats_footer = (
+        '<div style="padding:10px 16px;border-top:1px solid var(--border);text-align:right;">'
+        '<a class="text-action" href="/ui/materials">View all materials &rarr;</a></div>'
+        if len(snap.docs) > 8
+        else ""
+    )
+
+    body_html = f"""
+{role_banner}
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Welcome back, {esc(first_name)} &#128075;</h1>
+    <p class="hero-sub">{esc(subtitle)}</p>
+  </div>
+  <div class="cta-row">{"".join(ctas)}</div>
+</div>
+
+<div class="kpi-strip">
+  <div class="kpi-cell">
+    <div class="stat-ico ico-blue">{icon_book(19)}</div>
+    <div>
+      <div class="kpi-val">{len(snap.subjects)} Subjects</div>
+      <div class="kpi-sub">Active courses</div>
+    </div>
+  </div>
+  <div class="kpi-cell">
+    <div class="stat-ico ico-slate">{icon_layers(19)}</div>
+    <div>
+      <div class="kpi-val">{len(snap.units)} Units</div>
+      <div class="kpi-sub">Study units</div>
+    </div>
+  </div>
+  <div class="kpi-cell">
+    <div class="stat-ico ico-purple">{icon_file(19)}</div>
+    <div>
+      <div class="kpi-val">{snap.published_count} {pub_word}</div>
+      <div class="kpi-sub">Study materials</div>
+    </div>
+  </div>
+  {fourth_kpi}
+</div>
+
+<div class="section-hdr">
+  <h2 class="section-title">Your Subjects</h2>
+  {new_subj_link}
+</div>
+{_render_subject_cards(ctx, snap, limit=6)}
+
+{_render_materials_card(
+    ctx, snap, title="Recent Materials", limit=8, footer_link=more_mats_footer
+)}
+"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Dashboard",
+        active_nav="dashboard",
+        body_html=body_html,
+        extra_script=_MATERIALS_FILTER_JS,
+    )
+
+
+@router.get("/ui/subjects", response_class=HTMLResponse)
+def portal_subjects_page(ctx: PortalUiDep) -> HTMLResponse:
+    snap = load_portal_snapshot(ctx)
+    add_btn = (
+        f'<button type="button" class="btn btn-primary" '
+        f'onclick="openModal(\'subject-modal\')">{icon_plus(15)}<span>Add Subject</span></button>'
+        if ctx.can_create_subject
+        else ""
+    )
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Subjects</h1>
+    <p class="hero-sub">Browse and manage courses, units, and uploaded lecture decks.</p>
+  </div>
+  <div class="cta-row">{add_btn}</div>
+</div>
+{_render_subject_cards(ctx, snap)}
+"""
+    search_js = """
+window.applyPageSearch = (q) => {
+  document.querySelectorAll('.subject-card.search-item').forEach(card => {
+    card.style.display = (!q || (card.dataset.search || '').includes(q)) ? '' : 'none';
+  });
+};"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Subjects",
+        active_nav="subjects",
+        body_html=body_html,
+        extra_script=search_js,
+    )
+
+
+@router.get("/ui/materials", response_class=HTMLResponse)
+def portal_materials_page(ctx: PortalUiDep, q: str = Query(default="")) -> HTMLResponse:
+    snap = load_portal_snapshot(ctx)
+    up_btn = (
+        f'<button type="button" class="btn btn-primary" '
+        f'onclick="openUploadModal()">{icon_upload(15)}<span>Upload Material</span></button>'
+        if ctx.can_edit_courses
+        else ""
+    )
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Materials &amp; Versions</h1>
+    <p class="hero-sub">
+      Inspect rendered slides, manage Draft vs Published versions, and upload updates.
+    </p>
+  </div>
+  <div class="cta-row">{up_btn}</div>
+</div>
+{_render_materials_card(
+    ctx,
+    snap,
+    title=f"All Materials ({len(snap.docs)})",
+    show_status_filter=ctx.include_unpublished,
+)}
+"""
+    init_js = _MATERIALS_FILTER_JS + (
+        "\nconst initSearch = document.getElementById('global-search-input')?.value || '';"
+        "\nif (initSearch) { applyMaterialFilters(); }"
+    )
+    return _render_page(
+        ctx,
+        snap,
+        title="Materials",
+        active_nav="materials",
+        body_html=body_html,
+        search_query=q,
+        extra_script=init_js,
+    )
+
+
+@router.get("/ui/connect", response_class=HTMLResponse)
+def portal_connect_page(ctx: PortalUiDep) -> HTMLResponse:
+    snap = load_portal_snapshot(ctx)
+    mcp_url = f"{ctx.container.settings.public_base_url.rstrip('/')}/mcp/"
+    ws_note = ""
+    if ctx.active_workspace is not None:
+        ws_note = (
+            f"<p style='margin:0 0 14px;color:var(--text-secondary);'>"
+            f"Active workspace: <strong>{esc(ctx.active_workspace.name)}</strong> "
+            f"<span class='badge type'>{esc(ctx.active_workspace.kind)} / "
+            f"{esc(ctx.role)}</span></p>"
+        )
+    join_card = ""
+    if ctx.user is not None:
+        join_card = """
+<div class="card card-pad">
+  <h2 class="section-title" style="margin-bottom:6px;">
+    Join a University Semester with Invite Code
+  </h2>
+  <p style="margin:0 0 12px;color:var(--muted);font-size:0.88rem;">
+    Enter a semester invite code from your University Admin to attach that institutional workspace.
+  </p>
+  <form id="connect-join-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <input class="form-input" name="code" placeholder="e.g. UNIA-S5-A1B2C3"
+      style="max-width:280px;" required />
+    <button type="submit" class="btn btn-primary">Join University Workspace</button>
+    <span id="connect-join-status" class="status-msg"></span>
+  </form>
+</div>"""
+
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Connect to ChatGPT or Claude</h1>
+    <p class="hero-sub">
+      Grant external LLMs read-only OAuth 2.1 MCP access to your study library.
+    </p>
+  </div>
+</div>
+<div class="card card-pad">
+  {ws_note}
+  <label class="form-label">Hosted MCP Server URL</label>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 16px;">
+    <code id="mcp-endpoint-url" style="flex:1;background:#111827;color:#f9fafb;
+      padding:11px 14px;border-radius:8px;font-size:0.9rem;">
+      {esc(mcp_url)}</code>
+    <button type="button" class="btn btn-primary" onclick="copyMcpUrl()">Copy URL</button>
+    <span id="copy-mcp-msg" class="status-msg"></span>
+  </div>
+  <ol style="margin:0;padding-left:20px;color:var(--text-secondary);
+    font-size:0.9rem;line-height:1.7;">
+    <li>Open <strong>ChatGPT</strong>
+      (Settings &rarr; Connectors &rarr; Add custom MCP server) or <strong>Claude</strong>.</li>
+    <li>Paste the <strong>Server URL</strong> above and choose
+      <strong>OAuth</strong> authentication.</li>
+    <li>Click <strong>Advanced OAuth settings &rarr; Retry discovery</strong>
+      and submit <strong>Create</strong>.</li>
+    <li>Sign in on Acadmess with your email/password and pick which workspace(s) to authorize.</li>
+  </ol>
+</div>
+{join_card}
+"""
+    join_js = """
+document.getElementById('connect-join-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = document.getElementById('connect-join-status');
+  const fd = new FormData(e.target);
+  const res = await fetch('/api/workspaces/join-invite', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ code: fd.get('code') })
+  });
+  if (res.ok) window.location.href = '/';
+  else { st.classList.add('err'); st.textContent = await res.text(); }
+});"""
+    return _render_page(
+        ctx,
+        snap,
+        title="LLM Connection",
+        active_nav="connect",
+        body_html=body_html,
+        extra_script=join_js,
+    )
+
+
+@router.get("/ui/settings", response_class=HTMLResponse)
+def portal_settings_page(ctx: PortalUiDep) -> HTMLResponse:
+    snap = load_portal_snapshot(ctx)
+    ws = ctx.active_workspace
+    quota_block = "<p style='color:var(--muted);'>Quota tracking enabled per workspace.</p>"
+    if snap.quota is not None:
+        q = snap.quota
+        quota_block = f"""
+<div class="kpi-strip" style="grid-template-columns:repeat(3,1fr);margin-bottom:0;">
+  <div class="kpi-cell">
+    <div><div class="kpi-val">{q.used_mb} / {q.max_mb:g} MB</div>
+    <div class="kpi-sub">{q.percent_used}% Storage used</div></div>
+  </div>
+  <div class="kpi-cell">
+    <div><div class="kpi-val">{q.used_documents} / {q.max_documents}</div>
+    <div class="kpi-sub">Documents used</div></div>
+  </div>
+  <div class="kpi-cell">
+    <div><div class="kpi-val">{q.used_pages} / {q.max_pages}</div>
+    <div class="kpi-sub">Pages indexed</div></div>
+  </div>
+</div>"""
+
+    join_btn = (
+        '<button type="button" class="btn btn-outline" '
+        'onclick="openModal(\'join-invite-modal\')">Join University Workspace</button>'
+        if ctx.user is not None
+        else ""
+    )
+    logout_href = "/logout" if ctx.memberships else "/admin/logout"
+
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Workspace &amp; Account Settings</h1>
+    <p class="hero-sub">Review storage quotas, active memberships, and session controls.</p>
+  </div>
+  <div class="cta-row">
+    {join_btn}
+    <a class="btn btn-outline" style="color:var(--danger);" href="{logout_href}">Sign out</a>
+  </div>
+</div>
+<div class="card card-pad">
+  <h2 class="section-title" style="margin-bottom:10px;">Active Workspace</h2>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px;">
+    <div><span style="color:var(--muted);font-size:0.82rem;">Workspace</span><br />
+      <strong>{esc(ws.name if ws else 'Default Admin')}</strong></div>
+    <div><span style="color:var(--muted);font-size:0.82rem;">Type</span><br />
+      <span class="badge type">{esc(ws.kind.title() if ws else 'Legacy')}</span></div>
+    <div><span style="color:var(--muted);font-size:0.82rem;">Your Role</span><br />
+      <span class="badge">{esc(ctx.role)}</span></div>
+    <div><span style="color:var(--muted);font-size:0.82rem;">Account</span><br />
+      <strong>{esc(ctx.user.email if ctx.user else 'Static Bearer Admin')}</strong></div>
+  </div>
+  {quota_block}
+</div>
+"""
+    return _render_page(ctx, snap, title="Settings", active_nav="settings", body_html=body_html)
+
+
+@router.get("/ui/curriculum", response_class=HTMLResponse)
+def portal_curriculum_page(ctx: PortalUiDep) -> HTMLResponse:
+    if ctx.active_workspace is not None and ctx.active_workspace.kind != "university":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Semester curriculum is only available in University Workspaces.",
+        )
+    snap = load_portal_snapshot(ctx)
+    is_admin = ctx.can_manage_university_admin
+
+    form_html = ""
+    if is_admin:
+        ro_attr = "readonly" if snap.uni_readonly else ""
+        form_html = f"""
+<div class="card card-pad">
+  <h2 class="section-title" style="margin-bottom:12px;">Assign Subject to Semester</h2>
+  <form id="curriculum-form" class="grid-2">
+    <div>
+      <label class="form-label">University</label>
+      <input class="form-input" name="university" value="{esc(snap.default_uni)}"
+        {ro_attr} required />
+      <label class="form-label">Program / Degree</label>
+      <input class="form-input" name="program" placeholder="BTech CSE" required />
+      <label class="form-label">Semester (1-8)</label>
+      <input class="form-input" type="number" name="semester" min="1" max="8" value="5" required />
+    </div>
+    <div>
+      <label class="form-label">Subject</label>
+      <select class="form-select" name="subject_code" id="curriculum-subject-select" required>
+        {snap.subject_options_html}
+      </select>
+      <label class="form-label">Elective Group (optional)</label>
+      <input class="form-input" name="elective_group" placeholder="AI Track" />
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+        <input type="checkbox" name="is_elective" value="true" />
+        Mark as Elective Course
+      </label>
+      <div style="margin-top:14px;">
+        <button type="submit" class="btn btn-primary">Assign to Semester</button>
+        <span id="curriculum-status" class="status-msg"></span>
+      </div>
+    </div>
+  </form>
+</div>"""
+
+    rows = "".join(
+        f"<tr>"
+        f"<td>{esc(o.program)}</td>"
+        f"<td><strong>Sem {o.semester}</strong></td>"
+        f"<td><strong>{esc(o.subject.code)}</strong> &mdash; {esc(o.subject.name)}</td>"
+        f"<td>"
+        + (
+            f"<span class='badge type'>Elective"
+            f"{f' ({esc(o.elective_group)})' if o.elective_group else ''}</span>"
+            if o.is_elective
+            else "<span class='badge'>Core</span>"
+        )
+        + "</td>"
+        "<td style='text-align:right;'>"
+        + (
+            f"<button type='button' class='btn btn-outline btn-sm' "
+            f"onclick=\"toggleOfferingElective('{o.id}', "
+            f"{'false' if o.is_elective else 'true'})\">"
+            f"{'Make Core' if o.is_elective else 'Make Elective'}</button> "
+            f"<button type='button' class='btn btn-danger btn-sm' "
+            f"onclick=\"removeOffering('{o.id}', '{esc(o.subject.code)}', {o.semester})\">"
+            f"Remove</button>"
+            if is_admin
+            else "<span class='badge'>Read-only</span>"
+        )
+        + "</td></tr>"
+        for o in snap.offerings
+    ) or (
+        "<tr><td colspan='5' style='text-align:center;color:var(--muted);padding:24px;'>"
+        "No semester offerings assigned yet.</td></tr>"
+    )
+
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Semester Curriculum &amp; Electives</h1>
+    <p class="hero-sub">Control which core and elective subjects are visible per semester.</p>
+  </div>
+</div>
+{form_html}
+<div class="card" style="overflow-x:auto;">
+  <table class="data-table">
+    <thead><tr><th>Program</th><th>Semester</th><th>Subject</th><th>Type</th><th></th></tr></thead>
+    <tbody>{rows}</tbody>
+  </table>
+</div>
+"""
+    curr_js = """
+document.getElementById('curriculum-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = document.getElementById('curriculum-status');
+  const fd = new FormData(e.target);
+  const res = await fetch('/api/curriculum', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      university: fd.get('university'),
+      program: fd.get('program'),
+      semester: Number(fd.get('semester')),
+      subject_code: fd.get('subject_code'),
+      is_elective: fd.get('is_elective') === 'true',
+      elective_group: fd.get('elective_group') || null
+    })
+  });
+  if (res.ok) location.reload();
+  else { st.classList.add('err'); st.textContent = await res.text(); }
+});
+async function toggleOfferingElective(id, nextElective) {
+  const res = await fetch('/api/curriculum/' + id, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ is_elective: nextElective })
+  });
+  if (res.ok) location.reload();
+  else alert(await res.text());
+}
+async function removeOffering(id, code, sem) {
+  if (!confirm('Remove ' + code + ' from Sem ' + sem + '?')) return;
+  const res = await fetch('/api/curriculum/' + id, { method: 'DELETE' });
+  if (res.ok) location.reload();
+  else alert(await res.text());
+}"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Semester Curriculum",
+        active_nav="curriculum",
+        body_html=body_html,
+        extra_script=curr_js,
+    )
+
+
+@router.get("/ui/members", response_class=HTMLResponse)
+def portal_members_page(ctx: PortalUiDep) -> HTMLResponse:
+    if (
+        ctx.active_workspace is None
+        or ctx.active_workspace.kind != "university"
+        or ctx.role != "admin"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="University Workspace admin privileges required.",
+        )
+    snap = load_portal_snapshot(ctx, include_uni_admin_lists=True)
+    ws_id = ctx.active_workspace.id
+
+    member_rows = "".join(
+        f"<tr><td>{esc(u.full_name)}</td><td>{esc(u.email)}</td>"
+        f"<td><span class='badge type'>{esc(m.role)}</span></td>"
+        f"<td>{esc(m.program or '—')}</td>"
+        f"<td>{f'Sem {m.current_semester}' if m.current_semester else '—'}</td>"
+        f"<td><span class='badge'>{esc(m.status)}</span></td></tr>"
+        for m, u in snap.members
+    ) or "<tr><td colspan='6'>No members yet.</td></tr>"
+
+    inst_rows = "".join(
+        f"<tr><td><strong>{esc(s.code)}</strong> &mdash; {esc(s.name)}</td>"
+        f"<td>{esc(u.full_name)} ({esc(u.email)})</td>"
+        f"<td style='text-align:right;'><button type='button' class='btn btn-danger btn-sm' "
+        f"onclick=\"unassignInstructor('{ws_id}', '{s.id}', '{u.id}')\">Remove</button></td></tr>"
+        for _si, s, u in snap.instructors
+    ) or "<tr><td colspan='3'>No subject instructors assigned yet.</td></tr>"
+
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Members &amp; Teachers</h1>
+    <p class="hero-sub">
+      Approve university faculty, assign instructors to subjects, and view enrollments.
+    </p>
+  </div>
+</div>
+<div class="grid-2">
+  <div class="card card-pad">
+    <h2 class="section-title" style="margin-bottom:8px;">Add / Approve Teacher or Student</h2>
+    <form id="member-form">
+      <label class="form-label">Email</label>
+      <input class="form-input" type="email" name="email" placeholder="prof@uni.edu" required />
+      <label class="form-label">Full Name</label>
+      <input class="form-input" name="full_name" placeholder="Dr. Maya Rao" />
+      <label class="form-label">Password (required for new accounts, min 8 chars)</label>
+      <input class="form-input" type="password" name="password" minlength="8"
+        placeholder="Leave blank if user exists" />
+      <label class="form-label">Role</label>
+      <select class="form-select" name="role">
+        <option value="teacher">Teacher (Approved Faculty)</option>
+        <option value="student">Student</option>
+        <option value="admin">University Admin</option>
+      </select>
+      <div class="grid-2">
+        <div>
+          <label class="form-label">Program (optional)</label>
+          <input class="form-input" name="program" placeholder="BTech CSE" />
+        </div>
+        <div>
+          <label class="form-label">Semester (1-8)</label>
+          <input class="form-input" type="number" name="current_semester" min="1" max="8" />
+        </div>
+      </div>
+      <div style="margin-top:14px;">
+        <button type="submit" class="btn btn-primary">Add / Update Member</button>
+        <span id="member-status" class="status-msg"></span>
+      </div>
+    </form>
+  </div>
+  <div class="card card-pad">
+    <h2 class="section-title" style="margin-bottom:8px;">Assign Teacher to Subject</h2>
+    <form id="instructor-form">
+      <label class="form-label">Subject</label>
+      <select class="form-select" name="subject_code" required>{snap.subject_options_html}</select>
+      <label class="form-label">Approved Teacher Email</label>
+      <input class="form-input" type="email" name="email" placeholder="prof@uni.edu" required />
+      <div style="margin-top:14px;">
+        <button type="submit" class="btn btn-primary">Assign Instructor</button>
+        <span id="instructor-status" class="status-msg"></span>
+      </div>
+    </form>
+    <h3 class="section-title" style="margin:20px 0 10px;font-size:0.95rem;">Subject Instructors</h3>
+    <table class="data-table">
+      <thead><tr><th>Subject</th><th>Instructor</th><th></th></tr></thead>
+      <tbody>{inst_rows}</tbody>
+    </table>
+  </div>
+</div>
+<div class="card" style="overflow-x:auto;">
+  <div style="padding:14px 16px;border-bottom:1px solid var(--border);font-weight:700;">
+    Workspace Members ({len(snap.members)})
+  </div>
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Program</th><th>Semester</th><th>Status</th></tr></thead>
+    <tbody>{member_rows}</tbody>
+  </table>
+</div>
+"""
+    mem_js = """
+document.getElementById('member-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = document.getElementById('member-status');
+  const fd = new FormData(e.target);
+  const sem = fd.get('current_semester');
+  const res = await fetch('/api/workspaces/' + ACTIVE_WS_ID + '/members', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      email: fd.get('email'),
+      full_name: fd.get('full_name') || '',
+      password: fd.get('password') || null,
+      role: fd.get('role'),
+      program: fd.get('program') || null,
+      current_semester: sem ? Number(sem) : null
+    })
+  });
+  if (res.ok) location.reload();
+  else { st.classList.add('err'); st.textContent = await res.text(); }
+});
+document.getElementById('instructor-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = document.getElementById('instructor-status');
+  const fd = new FormData(e.target);
+  const res = await fetch('/api/workspaces/' + ACTIVE_WS_ID + '/instructors', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ subject_code: fd.get('subject_code'), email: fd.get('email') })
+  });
+  if (res.ok) location.reload();
+  else { st.classList.add('err'); st.textContent = await res.text(); }
+});
+async function unassignInstructor(wsId, subjId, userId) {
+  const res = await fetch('/api/workspaces/' + wsId + '/instructors/' + subjId + '/' + userId, {
+    method: 'DELETE'
+  });
+  if (res.ok) location.reload();
+  else alert(await res.text());
+}"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Members & Teachers",
+        active_nav="members",
+        body_html=body_html,
+        extra_script=mem_js,
+    )
+
+
+@router.get("/ui/invites", response_class=HTMLResponse)
+def portal_invites_page(ctx: PortalUiDep) -> HTMLResponse:
+    if (
+        ctx.active_workspace is None
+        or ctx.active_workspace.kind != "university"
+        or ctx.role != "admin"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="University Workspace admin privileges required.",
+        )
+    snap = load_portal_snapshot(ctx, include_uni_admin_lists=True)
+    ws_id = ctx.active_workspace.id
+
+    invite_rows = "".join(
+        f"<tr>"
+        f"<td><code>{esc(inv.code)}</code></td>"
+        f"<td>{esc(inv.program)}</td>"
+        f"<td>Sem {inv.semester}</td>"
+        f"<td>{inv.used_count} / {esc(inv.max_uses if inv.max_uses is not None else '∞')}</td>"
+        f"<td><span class='badge {'pub' if inv.is_active else 'draft'}'>"
+        f"{'Active' if inv.is_active else 'Revoked'}</span></td>"
+        f"<td style='text-align:right;'>"
+        + (
+            f"<button type='button' class='btn btn-danger btn-sm' "
+            f"onclick=\"revokeInvite('{ws_id}', '{inv.id}')\">Revoke</button>"
+            if inv.is_active
+            else "—"
+        )
+        + "</td></tr>"
+        for inv in snap.invites
+    ) or "<tr><td colspan='6'>No invite codes generated yet.</td></tr>"
+
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Student Invite Codes</h1>
+    <p class="hero-sub">Generate semester-scoped codes so students can self-join during /signup.</p>
+  </div>
+</div>
+<div class="card card-pad">
+  <h2 class="section-title" style="margin-bottom:10px;">Generate Student Invite Code</h2>
+  <form id="invite-form" class="grid-2">
+    <div>
+      <label class="form-label">Program / Degree</label>
+      <input class="form-input" name="program" placeholder="BTech CSE" required />
+      <label class="form-label">Semester (1-8)</label>
+      <input class="form-input" type="number" name="semester" min="1" max="8" value="5" required />
+    </div>
+    <div>
+      <label class="form-label">Custom Code (optional)</label>
+      <input class="form-input" name="code" placeholder="Auto-generated if blank" />
+      <label class="form-label">Max Uses (optional)</label>
+      <input class="form-input" type="number" name="max_uses" min="1" placeholder="Unlimited" />
+      <div style="margin-top:14px;">
+        <button type="submit" class="btn btn-primary">Create Invite Code</button>
+        <span id="invite-status" class="status-msg"></span>
+      </div>
+    </div>
+  </form>
+</div>
+<div class="card" style="overflow-x:auto;">
+  <table class="data-table">
+    <thead><tr><th>Code</th><th>Program</th><th>Semester</th><th>Uses</th><th>Status</th><th></th></tr></thead>
+    <tbody>{invite_rows}</tbody>
+  </table>
+</div>
+"""
+    inv_js = """
+document.getElementById('invite-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = document.getElementById('invite-status');
+  const fd = new FormData(e.target);
+  const maxUses = fd.get('max_uses');
+  const res = await fetch('/api/workspaces/' + ACTIVE_WS_ID + '/invites', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      program: fd.get('program'),
+      semester: Number(fd.get('semester')),
+      code: fd.get('code') || null,
+      max_uses: maxUses ? Number(maxUses) : null
+    })
+  });
+  if (res.ok) location.reload();
+  else { st.classList.add('err'); st.textContent = await res.text(); }
+});
+async function revokeInvite(wsId, inviteId) {
+  const res = await fetch('/api/workspaces/' + wsId + '/invites/' + inviteId, {
+    method: 'DELETE'
+  });
+  if (res.ok) location.reload();
+  else alert(await res.text());
+}"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Student Invite Codes",
+        active_nav="invites",
+        body_html=body_html,
+        extra_script=inv_js,
+    )
