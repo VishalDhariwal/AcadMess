@@ -235,6 +235,8 @@ def _build_phase16_env(tmp_path: Path, *, max_upload_mb: int = 25, personal_max_
                 )
             if "FROM subjects" in sql:
                 rows = list(state["subjects"])
+                if "subjects.id =" in sql:
+                    rows = [s for s in rows if s.id in vals]
                 if "subjects.code =" in sql:
                     rows = [s for s in rows if s.code in vals]
                 if "subjects.workspace_id =" in sql:
@@ -272,6 +274,8 @@ def _build_phase16_env(tmp_path: Path, *, max_upload_mb: int = 25, personal_max_
             vals = self._flat(stmt.compile().params)
             if "FROM subjects" in sql:
                 rows = list(state["subjects"])
+                if "subjects.id =" in sql:
+                    rows = [s for s in rows if s.id in vals]
                 if "subjects.code =" in sql:
                     rows = [s for s in rows if s.code in vals]
                 if "subjects.workspace_id =" in sql:

@@ -1,5 +1,6 @@
 """Dedicated Subject Detail view (/ui/subjects/{subject_id}) showing units and materials."""
 
+import json
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
@@ -83,7 +84,9 @@ def subject_detail_page(
     if ctx.can_edit_courses:
         actions.append(
             f'<button type="button" class="btn btn-primary" '
-            f'onclick="openUploadModal(\'{esc(subj.code)}\', \'{esc(subj.university)}\')">'
+            f'data-subject-code="{esc(subj.code)}" '
+            f'data-university="{esc(subj.university)}" '
+            f'onclick="openUploadModalFromEl(this)">'
             f"{icon_upload(15)}<span>Upload to {esc(subj.code)}</span></button>"
         )
         actions.append(
@@ -194,8 +197,8 @@ document.getElementById('subject-unit-form')?.addEventListener('submit', async (
   e.preventDefault();
   const st = document.getElementById('unit-modal-status');
   const fd = new FormData(e.target);
-  const url = '/api/subjects/{esc(subj.code)}/units?university='
-    + encodeURIComponent({repr(subj.university)});
+  const url = '/api/subjects/' + encodeURIComponent({json.dumps(subj.code)})
+    + '/units?university=' + encodeURIComponent({json.dumps(subj.university)});
   const res = await fetch(url, {{
     method: 'POST',
     headers: {{'Content-Type': 'application/json'}},
