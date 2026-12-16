@@ -169,11 +169,15 @@ def _render_materials_card(
     <button type="button" class="popover-item"
       onclick="toggleDocPublish('{doc.id}', {next_pub})">{pub_lbl}</button>
     <button type="button" class="popover-item"
-      onclick="openUploadModal('{esc(doc.subject.code)}',
-        '{esc(doc.subject.university)}', '{doc.id}')">
+      data-subject-code="{esc(doc.subject.code)}"
+      data-university="{esc(doc.subject.university)}"
+      data-parent-doc-id="{doc.id}"
+      onclick="openUploadModalFromEl(this)">
       + Upload New Version</button>
     <button type="button" class="popover-item danger"
-      onclick="deleteDoc('{doc.id}', '{esc(doc.title)}')">Delete</button>
+      data-doc-id="{doc.id}"
+      data-doc-title="{esc(doc.title)}"
+      onclick="deleteDocFromEl(this)">Delete</button>
   </div>
 </div>"""
         else:
@@ -705,7 +709,10 @@ def portal_curriculum_page(ctx: PortalUiDep) -> HTMLResponse:
             f"{'false' if o.is_elective else 'true'})\">"
             f"{'Make Core' if o.is_elective else 'Make Elective'}</button> "
             f"<button type='button' class='btn btn-danger btn-sm' "
-            f"onclick=\"removeOffering('{o.id}', '{esc(o.subject.code)}', {o.semester})\">"
+            f"data-offering-id='{o.id}' "
+            f"data-subject-code='{esc(o.subject.code)}' "
+            f"data-semester='{o.semester}' "
+            f"onclick='removeOfferingFromEl(this)'>"
             f"Remove</button>"
             if is_admin
             else "<span class='badge'>Read-only</span>"
@@ -760,6 +767,14 @@ async function toggleOfferingElective(id, nextElective) {
   });
   if (res.ok) location.reload();
   else alert(await res.text());
+}
+function removeOfferingFromEl(el) {
+  if (!el) return;
+  removeOffering(
+    el.dataset.offeringId || '',
+    el.dataset.subjectCode || '',
+    el.dataset.semester || ''
+  );
 }
 async function removeOffering(id, code, sem) {
   if (!confirm('Remove ' + code + ' from Sem ' + sem + '?')) return;

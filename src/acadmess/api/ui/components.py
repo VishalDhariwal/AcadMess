@@ -223,14 +223,16 @@ def render_modals(
     </div>
     <form id="modal-upload-form">
       <div class="dropzone" id="upload-dropzone">
-        <input id="modal-upload-file" type="file" name="file" accept=".pdf,.pptx,.docx" required />
+        <input id="modal-upload-file" type="file" name="file" accept=".pdf,.pptx,.docx"
+          multiple required />
         <div style="color:var(--accent);margin-bottom:6px;">{icon_upload(24)}</div>
         <div style="font-weight:600;font-size:0.9rem;">
-          Click or drag &amp; drop a PDF, PPTX, or DOCX file here
+          Click or drag &amp; drop PDF, PPTX, or DOCX files here
         </div>
         <div id="dropzone-file-label"
           style="font-size:0.8rem;color:var(--muted);margin-top:4px;">
-          Max {ctx.container.settings.max_upload_mb} MB &middot; Uploads start as Draft by default
+          Max {ctx.container.settings.max_upload_mb} MB per file &middot;
+          Select multiple files &middot; Starts as Draft
         </div>
       </div>
       <div class="grid-2" style="margin-top:8px;">
@@ -277,10 +279,17 @@ def render_modals(
         <input type="checkbox" id="modal-upload-publish" name="is_published" value="true" />
         Publish immediately (unchecked = staged as Draft for review)
       </label>
-      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
-        <button type="submit" class="btn btn-primary">Upload &amp; Process</button>
-        <button type="button" class="btn btn-outline"
+      <div id="modal-upload-queue"
+        style="display:none;margin-top:12px;max-height:190px;overflow-y:auto;
+               border:1px solid var(--border);border-radius:10px;padding:8px 10px;
+               background:var(--bg-soft,#f8fafc);font-size:0.82rem;"></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;">
+        <button type="submit" id="modal-upload-submit"
+          class="btn btn-primary">Upload &amp; Process</button>
+        <button type="button" id="modal-upload-cancel" class="btn btn-outline"
           onclick="closeModal('upload-modal')">Cancel</button>
+        <button type="button" id="modal-upload-refresh" class="btn btn-outline"
+          style="display:none;" onclick="location.reload()">Refresh Page</button>
         <span id="modal-upload-status" class="status-msg"></span>
       </div>
     </form>
@@ -409,8 +418,28 @@ function closeModal(id) {{
   document.getElementById(id)?.classList.remove('open');
 }}
 
+function openUploadModalFromEl(el) {{
+  if (!el) return;
+  openUploadModal(
+    el.dataset.subjectCode || '',
+    el.dataset.university || '',
+    el.dataset.parentDocId || ''
+  );
+}}
 function openUploadModal(subjectCode, uni, parentDocId) {{
   openModal('upload-modal');
+  const queueBox = document.getElementById('modal-upload-queue');
+  const st = document.getElementById('modal-upload-status');
+  const refreshBtn = document.getElementById('modal-upload-refresh');
+  const submitBtn = document.getElementById('modal-upload-submit');
+  const cancelBtn = document.getElementById('modal-upload-cancel');
+  if (queueBox && (!submitBtn || !submitBtn.disabled)) {{
+    queueBox.style.display = 'none';
+    queueBox.innerHTML = '';
+    if (st) {{ st.textContent = ''; st.classList.remove('err'); }}
+    if (refreshBtn) refreshBtn.style.display = 'none';
+    if (cancelBtn) cancelBtn.textContent = 'Cancel';
+  }}
   const sel = document.getElementById('modal-upload-subject');
   if (sel && subjectCode) {{
     for (const opt of sel.options) {{
@@ -427,6 +456,9 @@ function openUploadModal(subjectCode, uni, parentDocId) {{
     toggleVer.checked = true;
     toggleVer.dispatchEvent(new Event('change'));
     parentSel.value = parentDocId;
+  }} else if (toggleVer && toggleVer.checked) {{
+    toggleVer.checked = false;
+    toggleVer.dispatchEvent(new Event('change'));
   }}
 }}
 
@@ -570,13 +602,50 @@ if (toggleVerChk) {{
 
 const dropzone = document.getElementById('upload-dropzone');
 const fileInput = document.getElementById('modal-upload-file');
+function renderSelectedQueuePreview(files) {{
+  const box = document.getElementById('modal-upload-queue');
+  if (!box) return;
+  if (!files || !files.length) {{
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }}
+  box.style.display = 'block';
+  box.innerHTML = '';
+  Array.from(files).forEach((f, idx) => {{
+    const row = document.createElement('div');
+    row.id = 'upload-queue-row-' + idx;
+    row.style.cssText = (
+      'display:flex;justify-content:space-between;align-items:center;'
+      + 'gap:10px;padding:4px 2px;'
+      + (idx ? 'border-top:1px solid var(--border);' : '')
+    );
+    const nameEl = document.createElement('span');
+    nameEl.style.cssText = (
+      'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+    );
+    nameEl.textContent = f.name;
+    const statusEl = document.createElement('span');
+    statusEl.className = 'status-msg';
+    statusEl.style.cssText = 'white-space:nowrap;font-size:0.78rem;';
+    statusEl.textContent = (f.size / (1024 * 1024)).toFixed(2) + ' MB · Ready';
+    row.appendChild(nameEl);
+    row.appendChild(statusEl);
+    box.appendChild(row);
+  }});
+}}
 if (dropzone && fileInput) {{
   dropzone.addEventListener('click', () => fileInput.click());
   const updateFileLabel = () => {{
     const lbl = document.getElementById('dropzone-file-label');
-    if (lbl && fileInput.files && fileInput.files[0]) {{
-      lbl.textContent = 'Selected: ' + fileInput.files[0].name;
+    const files = Array.from(fileInput.files || []);
+    if (lbl && files.length === 1) {{
+      lbl.textContent = 'Selected: ' + files[0].name;
+    }} else if (lbl && files.length > 1) {{
+      const totalMb = files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024);
+      lbl.textContent = 'Selected ' + files.length + ' files (' + totalMb.toFixed(1) + ' MB)';
     }}
+    renderSelectedQueuePreview(files);
   }};
   fileInput.addEventListener('change', updateFileLabel);
   dropzone.addEventListener('dragover', (e) => {{
@@ -589,33 +658,46 @@ if (dropzone && fileInput) {{
     dropzone.classList.remove('dragover');
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {{
       const dt = new DataTransfer();
-      dt.items.add(e.dataTransfer.files[0]);
-      fileInput.files = dt.files;
-      updateFileLabel();
+      let skipped = 0;
+      for (const f of e.dataTransfer.files) {{
+        if (/\\.(pdf|pptx|docx)$/i.test(f.name)) dt.items.add(f);
+        else skipped += 1;
+      }}
+      if (dt.files.length) {{
+        fileInput.files = dt.files;
+        updateFileLabel();
+        if (skipped) {{
+          const lbl = document.getElementById('dropzone-file-label');
+          if (lbl) lbl.textContent += ' (' + skipped + ' unsupported skipped)';
+        }}
+      }}
     }}
   }});
 }}
 
-async function pollIngestionJob(jobId, statusEl, onDone) {{
+async function pollIngestionJob(jobId, statusEl, onDone, onFail) {{
   for (let i = 0; i < 300; i++) {{
     const r = await fetch('/api/jobs/' + jobId);
     if (!r.ok) {{
       statusEl.classList.add('err');
       statusEl.textContent = 'Job check failed: ' + (await r.text());
+      if (onFail) onFail();
       return;
     }}
     const j = await r.json();
     statusEl.classList.remove('err');
-    statusEl.textContent = 'Status: ' + j.status + ' (' + j.stage + ')...';
+    statusEl.textContent = j.status + ' (' + j.stage + ')...';
     if (j.status === 'completed') {{ onDone(j); return; }}
     if (j.status === 'failed') {{
       statusEl.classList.add('err');
       statusEl.textContent = 'Failed: ' + (j.error_message || 'Unknown error');
+      if (onFail) onFail(j);
       return;
     }}
     await new Promise(res => setTimeout(res, 1000));
   }}
   statusEl.textContent = 'Processing in background; check bell menu shortly.';
+  if (onDone) onDone(null);
 }}
 
 const modalUploadForm = document.getElementById('modal-upload-form');
@@ -623,35 +705,107 @@ if (modalUploadForm) {{
   modalUploadForm.addEventListener('submit', async (e) => {{
     e.preventDefault();
     const st = document.getElementById('modal-upload-status');
-    st.classList.remove('err');
-    st.textContent = 'Uploading & queuing...';
-    const fd = new FormData(e.target);
-    fd.set('async_mode', 'true');
+    const submitBtn = document.getElementById('modal-upload-submit');
+    const cancelBtn = document.getElementById('modal-upload-cancel');
+    const refreshBtn = document.getElementById('modal-upload-refresh');
+    const files = Array.from(fileInput?.files || []);
+    if (!files.length) {{
+      st.classList.add('err');
+      st.textContent = 'Select at least one file.';
+      return;
+    }}
     const isVer = document.getElementById('toggle-new-version')?.checked;
-    if (!isVer || !fd.get('parent_document_id')) {{
-      fd.delete('parent_document_id');
-      if (!fd.has('is_published')) fd.set('is_published', 'false');
-    }} else {{
-      fd.set('is_published', 'false');
+    if (isVer && files.length > 1) {{
+      st.classList.add('err');
+      st.textContent = 'New version upload accepts 1 file at a time.';
+      return;
     }}
-    if (!fd.get('unit_order')) fd.delete('unit_order');
+    st.classList.remove('err');
+    if (refreshBtn) refreshBtn.style.display = 'none';
+    if (submitBtn) submitBtn.disabled = true;
+    if (cancelBtn) cancelBtn.textContent = 'Run in Background';
+    renderSelectedQueuePreview(files);
+    const dot = document.getElementById('jobs-notif-dot');
+    if (dot) dot.classList.add('active');
+
+    const baseFd = new FormData(e.target);
+    const baseOrder = Number(baseFd.get('doc_order') || 1);
     const sel = document.getElementById('modal-upload-subject');
-    if (sel?.selectedOptions[0]?.dataset.uni) {{
-      fd.set('university', sel.selectedOptions[0].dataset.uni);
+    const uniVal = sel?.selectedOptions[0]?.dataset.uni || '';
+    const pollTasks = [];
+    let completed = 0;
+    let failed = 0;
+
+    st.textContent = 'Queuing ' + files.length + ' file(s)...';
+    for (let idx = 0; idx < files.length; idx++) {{
+      const f = files[idx];
+      const rowStatus = document.querySelector('#upload-queue-row-' + idx + ' .status-msg');
+      if (rowStatus) rowStatus.textContent = 'Uploading...';
+      const fd = new FormData();
+      fd.set('file', f);
+      fd.set('subject_code', baseFd.get('subject_code') || '');
+      fd.set('doc_type', baseFd.get('doc_type') || 'slides');
+      fd.set('doc_order', String(baseOrder + idx));
+      fd.set('async_mode', 'true');
+      if (uniVal) fd.set('university', uniVal);
+      if (baseFd.get('unit_order')) fd.set('unit_order', baseFd.get('unit_order'));
+      if (isVer && baseFd.get('parent_document_id')) {{
+        fd.set('parent_document_id', baseFd.get('parent_document_id'));
+        fd.set('is_published', 'false');
+      }} else {{
+        fd.set('is_published', baseFd.has('is_published') ? 'true' : 'false');
+      }}
+
+      const res = await fetch('/api/documents/upload', {{ method: 'POST', body: fd }});
+      if (res.status === 202) {{
+        const job = await res.json();
+        if (rowStatus) rowStatus.textContent = 'queued...';
+        pollTasks.push(new Promise((resolve) => {{
+          pollIngestionJob(
+            job.job_id,
+            rowStatus || st,
+            (done) => {{
+              if (done && rowStatus) rowStatus.textContent = 'Done';
+              completed += 1;
+              resolve(done);
+            }},
+            () => {{
+              failed += 1;
+              resolve(null);
+            }}
+          );
+        }}));
+      }} else if (res.ok) {{
+        const data = await res.json();
+        if (rowStatus) rowStatus.textContent = 'Done';
+        completed += 1;
+        pollTasks.push(Promise.resolve(data));
+      }} else {{
+        failed += 1;
+        if (rowStatus) {{
+          rowStatus.classList.add('err');
+          rowStatus.textContent = await res.text();
+        }}
+      }}
     }}
-    const res = await fetch('/api/documents/upload', {{ method: 'POST', body: fd }});
-    if (res.status === 202) {{
-      const job = await res.json();
-      await pollIngestionJob(job.job_id, st, (done) => {{
-        window.location.href = '/ui/documents/' + done.document_id;
-      }});
-    }} else if (res.ok) {{
-      const data = await res.json();
-      window.location.href = '/ui/documents/' + data.document_id;
+
+    if (pollTasks.length) {{
+      st.textContent = 'Processing ' + pollTasks.length + ' queued document(s) in background...';
+      const results = await Promise.all(pollTasks);
+      if (typeof loadRecentJobs === 'function') loadRecentJobs();
+      if (files.length === 1 && results[0] && results[0].document_id) {{
+        window.location.href = '/ui/documents/' + results[0].document_id;
+        return;
+      }}
+      st.textContent = 'Finished: ' + completed + ' completed, ' + failed + ' failed.';
+      if (failed) st.classList.add('err');
+      if (refreshBtn) refreshBtn.style.display = 'inline-flex';
     }} else {{
       st.classList.add('err');
-      st.textContent = await res.text();
+      st.textContent = 'Upload failed.';
     }}
+    if (submitBtn) submitBtn.disabled = false;
+    if (cancelBtn) cancelBtn.textContent = 'Close';
   }});
 }}
 
@@ -708,6 +862,10 @@ async function toggleDocPublish(docId, nextPub) {{
   else alert(await res.text());
 }}
 
+function deleteDocFromEl(el) {{
+  if (!el) return;
+  deleteDoc(el.dataset.docId || '', el.dataset.docTitle || '');
+}}
 async function deleteDoc(docId, title) {{
   if (!confirm('Delete "' + title + '" and its rendered slides?')) return;
   const res = await fetch('/api/documents/' + docId, {{ method: 'DELETE' }});
