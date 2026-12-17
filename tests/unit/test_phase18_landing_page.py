@@ -139,3 +139,10 @@ def test_motion_markup_is_progressive_and_has_responsive_reduced_motion_rules() 
     assert "prefers-reduced-motion: reduce" in LANDING_STYLES
     assert "max-width: 860px" in LANDING_STYLES
     assert "max-width: 600px" in LANDING_STYLES
+    assert ".lp-hero::before" in LANDING_STYLES
+    assert '.lp-section[aria-labelledby="problem-title"]::before' in LANDING_STYLES
+    assert ".lp-timeline::before" in LANDING_STYLES
+    assert ".lp-cap-layout::before" in LANDING_STYLES
+    assert ".lp-about-illustration::before" in LANDING_STYLES
+    assert ".lp-final-cta::before" in LANDING_STYLES
+    assert "pointer-events: none" in LANDING_STYLES

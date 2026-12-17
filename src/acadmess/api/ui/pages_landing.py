@@ -376,6 +376,7 @@ _LANDING_SCRIPT = r"""
   const pageProgress = document.getElementById('lp-page-progress');
   const hero = document.querySelector('.lp-hero');
   const heroArt = document.querySelector('.lp-hero-art');
+  const aboutIllustration = document.querySelector('.lp-about-illustration');
   const timeline = document.getElementById('lp-timeline');
   const tabs = Array.from(document.querySelectorAll('.lp-step-tab'));
   const panels = Array.from(document.querySelectorAll('.lp-stage-panel'));
@@ -488,6 +489,12 @@ _LANDING_SCRIPT = r"""
       const heroTop = hero.getBoundingClientRect().top;
       const drift = Math.max(-8, Math.min(8, -heroTop * 0.012));
       heroArt.style.setProperty('--scroll-drift', `${drift.toFixed(1)}px`);
+    }
+    if (!reduceMotion && aboutIllustration && window.innerWidth > 600) {
+      const aboutTop = aboutIllustration.getBoundingClientRect().top;
+      const distance = window.innerHeight + aboutIllustration.offsetHeight;
+      const progress = Math.max(-1, Math.min(1, (window.innerHeight * 0.5 - aboutTop) / distance));
+      aboutIllustration.style.setProperty('--about-parallax', `${(progress * 9).toFixed(1)}px`);
     }
   };
   const onScroll = () => {
