@@ -1,6 +1,10 @@
 """Unified portal & legacy admin authentication routes (/login, /signup, /logout)."""
 
+# HTML and CSS templates are intentionally kept as readable markup.
+# ruff: noqa: E501
+
 import html
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -16,7 +20,7 @@ from acadmess.api.deps import (
     PortalContext,
     resolve_portal_context,
 )
-from acadmess.api.ui.icons import icon_book
+from acadmess.api.ui.icons import brand_logo_data_uri, icon_brand_logo
 from acadmess.auth.admin_sessions import (
     ADMIN_COOKIE_NAME,
     create_admin_session_token,
@@ -25,6 +29,8 @@ from acadmess.auth.admin_sessions import (
 from acadmess.db.models import StudyGroup, StudyGroupInvite, Workspace, WorkspaceInviteCode
 
 router = APIRouter(tags=["portal-auth"])
+
+_SIGNUP_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
 
 class _AuthFormError(Exception):
@@ -57,94 +63,115 @@ def _set_session_cookie(resp: RedirectResponse, *, token: str, secure: bool) -> 
 def _render_auth_shell(
     *,
     page_title: str,
-    pill: str,
     heading: str,
     subtitle: str,
     form_html: str,
     footer_html: str,
     error: str | None = None,
+    tagline: str = "Your academic knowledge, everywhere.",
 ) -> str:
-    err_html = f'<div class="err-box">{html.escape(error)}</div>' if error else ""
+    err_html = (
+        f'<div class="err-box" role="alert">{html.escape(error)}</div>' if error else ""
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />
   <title>{html.escape(page_title)} — Acadmess</title>
   <style>
     :root {{
-      --bg: #f9fafb; --card: #ffffff; --border: #e5e7eb;
-      --text: #111827; --muted: #6b7280; --accent: #2563eb; --accent-dark: #1d4ed8;
+      --bg: #F7F8FC; --card: #ffffff; --border: #e4e7ef;
+      --text: #111827; --muted: #667085; --accent: #2563EB; --accent-dark: #1d4ed8;
     }}
     * {{ box-sizing: border-box; }}
+    html {{ min-height: 100%; }}
     body {{
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text); margin: 0; min-height: 100vh;
-      display: grid; place-items: center; padding: 20px;
+      background: radial-gradient(ellipse at 50% 0%, rgba(221, 214, 254, .40), transparent 50%), var(--bg);
+      color: var(--text); margin: 0; min-height: 100vh; min-height: 100svh;
+      display: grid; place-items: center; padding: 32px 18px;
       -webkit-font-smoothing: antialiased;
     }}
-    .shell {{ width: 100%; max-width: 448px; }}
+    .shell {{ width: 100%; max-width: 464px; }}
     .brand {{
       display: flex; align-items: center; gap: 10px;
-      margin-bottom: 16px; font-weight: 700; font-size: 1.12rem; letter-spacing: -0.01em;
+      width: fit-content; margin: 0 auto; color: var(--text); text-decoration: none;
+      font-weight: 700; font-size: 1.12rem; letter-spacing: -0.02em;
     }}
     .brand-mark {{
-      width: 30px; height: 30px; border-radius: 8px;
-      background: #eff6ff; color: var(--accent); display: grid; place-items: center;
+      width: 38px; height: 38px; border-radius: 10px; padding: 3px;
+      background: #ffffff; border: 1px solid var(--border); display: grid; place-items: center;
     }}
-    .pill {{
-      background: #eff6ff; color: #1e40af; font-size: 0.71rem;
-      padding: 3px 9px; border-radius: 999px; font-weight: 700; letter-spacing: 0.02em;
-    }}
+    .tagline {{ margin: 8px 0 22px; color: var(--muted); text-align: center; font-size: .84rem; }}
     .card {{
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 28px;
-      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.05);
+      border-radius: 16px; padding: 30px;
+      box-shadow: 0 14px 36px rgba(30, 41, 59, .07);
     }}
-    h1 {{ margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -0.02em; }}
-    .sub {{ margin: 0 0 18px; color: var(--muted); font-size: 0.9rem; line-height: 1.45; }}
+    h1 {{ margin: 0 0 6px; font-size: 1.55rem; line-height: 1.25; letter-spacing: -0.035em; }}
+    .sub {{ margin: 0 0 22px; color: var(--muted); font-size: .9rem; line-height: 1.5; }}
     .err-box {{
       background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
-      padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem;
+      padding: 10px 12px; border-radius: 9px; margin-bottom: 16px; font-size: .84rem;
     }}
-    label {{
-      display: block; font-size: 0.82rem; font-weight: 600;
-      margin: 12px 0 5px; color: #4b5563;
-    }}
-    .pw-wrap {{ position: relative; }}
+    .field {{ margin-top: 15px; }}
+    .field > label {{ display: block; margin: 0 0 6px; font-size: .82rem; font-weight: 600; color: #344054; }}
+    .field-error {{ display: block; min-height: 0; margin-top: 4px; color: #b42318; font-size: .75rem; }}
+    input[aria-invalid="true"] {{ border-color: #fda29b; }}
+    .field-wrap {{ position: relative; }}
     input {{
-      width: 100%; padding: 9px 12px; border: 1px solid var(--border);
-      border-radius: 8px; font: inherit; background: #fff; color: var(--text);
+      display: block; width: 100%; min-height: 44px; padding: 10px 12px;
+      border: 1px solid var(--border); border-radius: 9px; font: inherit;
+      font-size: .9rem; background: #fff; color: var(--text); transition: border-color .15s, box-shadow .15s;
     }}
-    input:focus {{ outline: 2px solid #bfdbfe; border-color: var(--accent); }}
+    input::placeholder {{ color: #98a2b3; }}
+    input:focus {{ outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .13); }}
     .toggle-pw {{
-      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-      background: transparent; border: 0; color: var(--muted); font-size: 0.78rem;
-      font-weight: 600; cursor: pointer; padding: 4px 6px; width: auto; margin: 0;
+      position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+      background: transparent; border: 0; color: var(--muted); font: inherit; font-size: .77rem;
+      font-weight: 600; cursor: pointer; padding: 6px 7px; border-radius: 6px;
     }}
+    .toggle-pw:hover {{ color: var(--accent); background: #f8faff; }}
     button.primary {{
-      margin-top: 18px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
-      background: var(--accent); color: #fff; font-weight: 600; font-size: 0.93rem;
-      cursor: pointer;
+      margin-top: 22px; width: 100%; min-height: 46px; padding: 11px 14px;
+      border: 0; border-radius: 9px; background: var(--accent); color: #fff;
+      font: inherit; font-weight: 650; font-size: .91rem; cursor: pointer;
+      transition: background .15s, transform .15s, opacity .15s;
     }}
     button.primary:hover {{ background: var(--accent-dark); }}
-    button.primary:disabled {{ opacity: 0.7; cursor: wait; }}
+    button.primary:active {{ transform: translateY(1px); }}
+    button.primary:disabled {{ opacity: .72; cursor: wait; transform: none; }}
     .foot {{
-      margin-top: 16px; font-size: 0.83rem; color: var(--muted); text-align: center;
+      margin-top: 18px; font-size: .83rem; color: var(--muted); text-align: center;
       line-height: 1.5;
     }}
     .foot a {{ color: var(--accent); text-decoration: none; font-weight: 600; }}
-    .hint {{ font-size: 0.78rem; color: var(--muted); margin-top: 4px; }}
+    .foot a:hover {{ text-decoration: underline; }}
+    .optional-invite {{ margin-top: 17px; border-top: 1px solid #eef0f4; padding-top: 14px; }}
+    .optional-invite summary {{ color: #475467; cursor: pointer; font-size: .82rem; font-weight: 600; }}
+    .optional-invite summary::marker {{ color: var(--accent); }}
+    .optional-invite .field {{ margin-top: 11px; }}
+    .hint {{ font-size: .76rem; color: var(--muted); margin-top: 6px; line-height: 1.45; }}
+    .admin-note {{ color: var(--muted); font-size: .75rem; margin-top: 8px; }}
+    @media (max-width: 520px) {{
+      body {{ padding: 22px 14px; align-items: start; }}
+      .shell {{ max-width: 100%; margin: auto 0; }}
+      .tagline {{ margin-bottom: 18px; }}
+      .card {{ padding: 23px 20px; border-radius: 14px; }}
+      h1 {{ font-size: 1.4rem; }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ scroll-behavior: auto !important; transition-duration: .01ms !important; }} }}
   </style>
 </head>
 <body>
   <div class="shell">
-    <a class="brand" href="/" style="text-decoration:none;color:inherit;">
-      <span class="brand-mark">{icon_book(18)}</span>
+    <a class="brand" href="/">
+      <span class="brand-mark">{icon_brand_logo(28)}</span>
       <span>Acadmess</span>
-      <span class="pill">{html.escape(pill)}</span>
     </a>
+    <p class="tagline">{html.escape(tagline)}</p>
     <div class="card">
       <h1>{html.escape(heading)}</h1>
       <p class="sub">{html.escape(subtitle)}</p>
@@ -161,8 +188,42 @@ def _render_auth_shell(
         const showing = pwInput.type === 'text';
         pwInput.type = showing ? 'password' : 'text';
         toggleBtn.textContent = showing ? 'Show' : 'Hide';
+        toggleBtn.setAttribute('aria-pressed', String(!showing));
+        toggleBtn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
       }});
     }}
+    function validateAuthField(input) {{
+      const error = document.getElementById(input.id + '-error');
+      let message = '';
+      if (input.validity.valueMissing) message = 'This field is required.';
+      else if (input.validity.typeMismatch) message = 'Enter a valid email address.';
+      else if (input.validity.tooShort) message = 'Use at least ' + input.minLength + ' characters.';
+      else if (input.validity.tooLong) message = 'This value is too long.';
+      input.setAttribute('aria-invalid', String(Boolean(message)));
+      if (error) error.textContent = message;
+      return !message;
+    }}
+    document.querySelectorAll('form.auth-form').forEach(form => {{
+      form.querySelectorAll('input:not([type="hidden"])').forEach(input => {{
+        input.addEventListener('input', () => validateAuthField(input));
+        input.addEventListener('blur', () => {{ if (input.value || input.required) validateAuthField(input); }});
+      }});
+      form.addEventListener('submit', event => {{
+        const fields = Array.from(form.querySelectorAll('input:not([type="hidden"])'));
+        const invalid = fields.filter(input => !validateAuthField(input));
+        if (invalid.length || !form.checkValidity()) {{
+          event.preventDefault();
+          invalid[0]?.focus();
+          form.reportValidity();
+          return;
+        }}
+        const submit = form.querySelector('button[type="submit"]');
+        if (!submit || submit.disabled) {{ event.preventDefault(); return; }}
+        submit.disabled = true;
+        submit.setAttribute('aria-busy', 'true');
+        submit.textContent = submit.dataset.loadingText || 'Please wait…';
+      }});
+    }});
   </script>
 </body>
 </html>"""
@@ -170,29 +231,34 @@ def _render_auth_shell(
 
 def _render_portal_login_html(error: str | None = None, *, next_url: str = "/app") -> str:
     safe_next = html.escape(_safe_next_url(next_url))
+    signup_next = quote(_safe_next_url(next_url), safe="")
     form_html = f"""
-      <form id="login-form" method="post" action="/login">
+      <form class="auth-form" id="login-form" method="post" action="/login" autocomplete="on">
         <input type="hidden" name="next" value="{safe_next}" />
-        <label for="email">Email</label>
-        <input id="email" type="email" name="email" required autocomplete="username"
-          placeholder="you@university.edu" />
-        <label for="password">Password</label>
-        <div class="pw-wrap">
-          <input id="password" type="password" name="password" required
-            autocomplete="current-password" style="padding-right:58px;" />
-          <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
+        <div class="field">
+          <label for="email">Email address</label>
+          <input id="email" type="email" name="email" required autocomplete="email"
+            inputmode="email" spellcheck="false" placeholder="you@example.com"
+            aria-describedby="email-error" />
+          <span class="field-error" id="email-error" aria-live="polite"></span>
         </div>
-        <button type="submit" class="primary" id="submit-btn">Sign In</button>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="field-wrap">
+            <input id="password" type="password" name="password" required
+              autocomplete="current-password" style="padding-right:64px;" aria-describedby="password-error" />
+            <button type="button" class="toggle-pw" id="toggle-pw" aria-controls="password"
+              aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+          <span class="field-error" id="password-error" aria-live="polite"></span>
+        </div>
+        <button type="submit" class="primary" id="submit-btn" data-loading-text="Signing in…">Sign In</button>
       </form>"""
-    footer_html = (
-        'New to Acadmess? <a href="/signup">Create a free Personal Workspace</a>'
-        '<br />Connect your account to ChatGPT or Claude via OAuth from inside your workspace.'
-    )
+    footer_html = f'New to Acadmess? <a href="/signup?next={signup_next}">Create Account</a>'
     return _render_auth_shell(
         page_title="Sign In",
-        pill="PERSONAL & UNIVERSITY PORTAL",
-        heading="Sign in to Acadmess",
-        subtitle="Manage your Personal study library, University courses, or enrolled materials.",
+        heading="Welcome back",
+        subtitle="Sign in to access your academic workspace.",
         form_html=form_html,
         footer_html=footer_html,
         error=error,
@@ -208,39 +274,52 @@ def _render_signup_html(
     invite_code: str = "",
 ) -> str:
     safe_next = html.escape(_safe_next_url(next_url))
+    login_next = quote(_safe_next_url(next_url), safe="")
+    invite_open = " open" if invite_code else ""
     form_html = f"""
-      <form id="signup-form" method="post" action="/signup">
+      <form class="auth-form" id="signup-form" method="post" action="/signup" autocomplete="on">
         <input type="hidden" name="next" value="{safe_next}" />
-        <label for="full_name">Full Name</label>
-        <input id="full_name" name="full_name" required value="{html.escape(full_name)}"
-          placeholder="Aarav Sharma" />
-        <label for="email">Email</label>
-        <input id="email" type="email" name="email" required autocomplete="email"
-          value="{html.escape(email)}" placeholder="aarav@example.com" />
-        <label for="password">Password (min 8 characters)</label>
-        <div class="pw-wrap">
-          <input id="password" type="password" name="password" required minlength="8"
-            autocomplete="new-password" style="padding-right:58px;" />
-          <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
+        <div class="field">
+          <label for="full_name">Full name</label>
+          <input id="full_name" name="full_name" required autocomplete="name" maxlength="200"
+            value="{html.escape(full_name)}" placeholder="Your name" aria-describedby="full_name-error" />
+          <span class="field-error" id="full_name-error" aria-live="polite"></span>
         </div>
-        <label for="invite_code">University Student Invite Code (optional)</label>
-        <input id="invite_code" name="invite_code" value="{html.escape(invite_code)}"
-          placeholder="e.g. UNIA-S5-A1B2C3" />
-        <div class="hint">
-          Leave blank for a private Personal Workspace (100 MB free), or enter an admin-issued
-          invite code to also join your university semester.
+        <div class="field">
+          <label for="email">Email address</label>
+          <input id="email" type="email" name="email" required autocomplete="email"
+            inputmode="email" spellcheck="false" maxlength="320"
+            value="{html.escape(email)}" placeholder="you@example.com" aria-describedby="email-error" />
+          <span class="field-error" id="email-error" aria-live="polite"></span>
         </div>
-        <button type="submit" class="primary">Create Workspace Account</button>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="field-wrap">
+            <input id="password" type="password" name="password" required minlength="8"
+              autocomplete="new-password" maxlength="1024"
+              aria-describedby="password-hint password-error" style="padding-right:64px;" />
+            <button type="button" class="toggle-pw" id="toggle-pw" aria-controls="password"
+              aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+          <span class="field-error" id="password-error" aria-live="polite"></span>
+          <div class="hint" id="password-hint">Use at least 8 characters.</div>
+        </div>
+        <details class="optional-invite"{invite_open}>
+          <summary>Have a university invite code? <span>(optional)</span></summary>
+          <div class="field">
+            <label for="invite_code">University invite code</label>
+            <input id="invite_code" name="invite_code" autocomplete="off" maxlength="120"
+              value="{html.escape(invite_code)}" placeholder="Enter invite code" />
+            <div class="hint">You can create a personal workspace without joining a university.</div>
+          </div>
+        </details>
+        <button type="submit" class="primary" data-loading-text="Creating account…">Create Account</button>
       </form>"""
-    footer_html = 'Already have an account? <a href="/login">Sign in</a>'
+    footer_html = f'Already have an account? <a href="/login?next={login_next}">Sign In</a>'
     return _render_auth_shell(
         page_title="Create Account",
-        pill="ACADMESS PERSONAL + UNIVERSITY",
-        heading="Create your Acadmess account",
-        subtitle=(
-            "Get a private Personal Workspace to upload PDFs, PPTs, "
-            "and notes for ChatGPT or Claude."
-        ),
+        heading="Create your account",
+        subtitle="Start a personal academic workspace for your course materials.",
         form_html=form_html,
         footer_html=footer_html,
         error=error,
@@ -250,26 +329,33 @@ def _render_signup_html(
 def _render_admin_login_html(error: str | None = None, *, next_url: str = "/app") -> str:
     safe_next = html.escape(_safe_next_url(next_url))
     form_html = f"""
-      <form id="login-form" method="post" action="/admin/login">
+      <form class="auth-form" id="login-form" method="post" action="/admin/login" autocomplete="on">
         <input type="hidden" name="next" value="{safe_next}" />
-        <label for="email">Faculty / Admin Email</label>
-        <input id="email" type="email" name="email" required autocomplete="username"
-          placeholder="admin@uni.edu" />
-        <label for="password">Password</label>
-        <div class="pw-wrap">
-          <input id="password" type="password" name="password" required
-            autocomplete="current-password" style="padding-right:58px;" />
-          <button type="button" class="toggle-pw" id="toggle-pw">Show</button>
+        <div class="field">
+          <label for="email">Faculty or admin email</label>
+          <input id="email" type="email" name="email" required autocomplete="username"
+            inputmode="email" spellcheck="false" placeholder="admin@university.edu"
+            aria-describedby="email-error" />
+          <span class="field-error" id="email-error" aria-live="polite"></span>
         </div>
-        <button type="submit" class="primary" id="submit-btn">Sign In</button>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="field-wrap">
+            <input id="password" type="password" name="password" required
+              autocomplete="current-password" style="padding-right:64px;" aria-describedby="password-error" />
+            <button type="button" class="toggle-pw" id="toggle-pw" aria-controls="password"
+              aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+          <span class="field-error" id="password-error" aria-live="polite"></span>
+        </div>
+        <button type="submit" class="primary" id="submit-btn" data-loading-text="Signing in…">Sign In</button>
       </form>"""
     footer_html = (
         'Personal user, teacher, or student? <a href="/login">Use the Unified Portal Login</a>'
     )
     return _render_auth_shell(
         page_title="Faculty & Admin Login",
-        pill="FACULTY & ADMIN PORTAL",
-        heading="Acadmess Admin Login",
+        heading="Faculty and admin sign in",
         subtitle=(
             "Manage university courses, units, semester electives, "
             "document versions, and slide inspection."
@@ -277,6 +363,7 @@ def _render_admin_login_html(error: str | None = None, *, next_url: str = "/app"
         form_html=form_html,
         footer_html=footer_html,
         error=error,
+        tagline="Secure access to university course management.",
     )
 
 
@@ -349,6 +436,28 @@ def portal_signup_submit(
         return HTMLResponse(
             content=_render_signup_html(
                 "Password must be at least 8 characters long.",
+                next_url=target,
+                full_name=full_name,
+                email=email,
+                invite_code=invite_code,
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    clean_name = full_name.strip()
+    clean_email = email.strip()
+    validation_error = None
+    if not clean_name:
+        validation_error = "Enter your full name."
+    elif len(clean_name) > 200:
+        validation_error = "Full name must be 200 characters or fewer."
+    elif len(clean_email) > 320 or not _SIGNUP_EMAIL_RE.fullmatch(clean_email):
+        validation_error = "Enter a valid email address."
+    elif len(password) > 1024:
+        validation_error = "Password must be 1024 characters or fewer."
+    if validation_error:
+        return HTMLResponse(
+            content=_render_signup_html(
+                validation_error,
                 next_url=target,
                 full_name=full_name,
                 email=email,
@@ -505,7 +614,6 @@ def portal_join_page(
         return HTMLResponse(
             content=_render_auth_shell(
                 page_title="Join Workspace",
-                pill="Study Group / Workspace Invite",
                 heading="Invite Link Unavailable",
                 subtitle="This invite link cannot be used right now.",
                 error=err or "Invalid invite code.",
@@ -527,7 +635,6 @@ def portal_join_page(
         return HTMLResponse(
             content=_render_auth_shell(
                 page_title=f"Join {ws_name}",
-                pill="Workspace Invitation",
                 heading=f"Join {ws_name}",
                 subtitle="You're signed in. Confirm below to join and access shared materials.",
                 form_html=form_html,
@@ -552,7 +659,6 @@ def portal_join_page(
     return HTMLResponse(
         content=_render_auth_shell(
             page_title=f"Join {ws_name}",
-            pill="Workspace Invitation",
             heading=f"You're invited to {ws_name}",
             subtitle=(
                 "Sign in with your existing Acadmess account or create a free account to join."
@@ -601,7 +707,6 @@ def portal_join_submit(
             return HTMLResponse(
                 content=_render_auth_shell(
                     page_title="Join Workspace",
-                    pill="Workspace Invitation",
                     heading="Could not join workspace",
                     subtitle="Check the invite code and try again.",
                     error=str(exc),

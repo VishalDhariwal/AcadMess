@@ -225,7 +225,8 @@ def test_admin_login_curriculum_and_publish_toggle_flow(tmp_path: Path) -> None:
 
     login_page = client.get("/admin/login")
     assert login_page.status_code == 200
-    assert "Acadmess Admin Login" in login_page.text
+    assert "Faculty and admin sign in" in login_page.text
+    assert "Faculty / Admin Email" not in login_page.text
 
     bad = client.post(
         "/admin/login",

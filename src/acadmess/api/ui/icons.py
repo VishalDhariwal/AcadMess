@@ -1,4 +1,26 @@
-"""Crisp inline SVG icon helpers for the Acadmess SaaS UI."""
+"""Crisp inline SVG icon helpers and brand logo asset for the Acadmess SaaS UI."""
+
+import base64
+from functools import lru_cache
+from pathlib import Path
+
+_LOGO_ASSET_PATH = Path(__file__).resolve().parent / "assets" / "acadmess-logo.png"
+
+
+@lru_cache(maxsize=1)
+def brand_logo_data_uri() -> str:
+    """Return the transparent Acadmess PNG logo as a cacheable data URI."""
+    raw = _LOGO_ASSET_PATH.read_bytes()
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
+def icon_brand_logo(size: int = 28) -> str:
+    """Render the Acadmess brand logo at the requested square pixel dimension."""
+    return (
+        f'<img src="{brand_logo_data_uri()}" width="{size}" height="{size}" '
+        f'alt="" aria-hidden="true" style="display:block;object-fit:contain;" />'
+    )
 
 
 def svg(path_body: str, size: int = 18) -> str:

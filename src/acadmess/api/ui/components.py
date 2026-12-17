@@ -8,8 +8,10 @@ import json
 
 from acadmess.api.deps import PortalContext
 from acadmess.api.ui.icons import (
+    brand_logo_data_uri,
     icon_bell,
     icon_book,
+    icon_brand_logo,
     icon_database,
     icon_file,
     icon_home,
@@ -124,7 +126,7 @@ def render_sidebar(
 <aside class="sidebar" id="app-sidebar">
   <div>
     <a class="brand-row" href="/app">
-      <span class="brand-mark">{icon_book(18)}</span>
+      <span class="brand-mark">{icon_brand_logo(26)}</span>
       <span>Acadmess</span>
     </a>
     <nav class="nav-list" aria-label="Primary Navigation">
@@ -200,7 +202,6 @@ def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
       {join_item}
       <a class="popover-item" href="/ui/connect">Connect ChatGPT / Claude</a>
       <a class="popover-item" href="/ui/settings">Workspace Settings</a>
-      <a class="popover-item" href="/docs">REST API Docs</a>
       {logout_item}
     </div>
     </details>
@@ -452,6 +453,7 @@ def render_app_shell(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />
   <title>{esc(title)} — Acadmess</title>
   <style>{UI_CSS}</style>
 </head>

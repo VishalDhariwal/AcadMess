@@ -69,8 +69,8 @@ svg { display: inline-block; vertical-align: middle; }
 .lp-nav { height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
 .lp-brand { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; font-size: 1.06rem; font-weight: 800; letter-spacing: -.035em; }
 .lp-brand-mark {
-  display: grid; place-items: center; width: 36px; height: 36px; color: var(--blue);
-  border: 1px solid #dbeafe; border-radius: 11px; background: linear-gradient(145deg, #eff6ff, #f5f3ff);
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 3px;
+  border: 1px solid #e2e8f0; border-radius: 11px; background: #ffffff;
 }
 .lp-brand-mark svg { width: 20px; height: 20px; }
 .lp-links { display: flex; align-items: center; gap: clamp(13px, 2vw, 27px); margin: 0; padding: 0; list-style: none; }

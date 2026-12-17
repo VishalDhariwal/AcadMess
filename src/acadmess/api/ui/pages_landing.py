@@ -7,8 +7,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from acadmess.api.ui.icons import (
+    brand_logo_data_uri,
     icon_arrow_right,
     icon_book,
+    icon_brand_logo,
     icon_building,
     icon_check_circle,
     icon_file,
@@ -58,7 +60,7 @@ def _render_navbar(is_authenticated: bool) -> str:
 <header class="lp-header" id="lp-header">
   <nav class="lp-nav lp-wrap" aria-label="Main navigation">
     <a class="lp-brand" href="/" aria-label="Acadmess home">
-      <span class="lp-brand-mark">{icon_book()}</span><span>Acadmess</span>
+      <span class="lp-brand-mark">{icon_brand_logo(30)}</span><span>Acadmess</span>
     </a>
     <button class="lp-mobile-toggle" type="button" aria-label="Open navigation menu"
       aria-expanded="false" aria-controls="lp-navigation" id="lp-menu-toggle">
@@ -97,7 +99,7 @@ def _render_hero(is_authenticated: bool) -> str:
         <div class="lp-floating-note lp-float-upload">{icon_file()} Your course materials, organized</div>
         <div class="lp-workspace-preview">
           <aside class="lp-preview-sidebar" aria-label="Workspace preview navigation">
-            <div class="lp-mini-brand"><span class="lp-mini-mark">{icon_book(14)}</span>Acadmess</div>
+            <div class="lp-mini-brand"><span class="lp-mini-mark">{icon_brand_logo(18)}</span>Acadmess</div>
             <div class="lp-side-label">Workspace</div>
             <div class="lp-side-item active">{icon_layers(13)} Subjects</div>
             <div class="lp-side-item">{icon_file(13)} Materials</div>
@@ -434,7 +436,7 @@ def _render_footer() -> str:
   </main>
   <footer class="lp-footer"><div class="lp-wrap">
     <div class="lp-footer-top"><div class="lp-footer-brand"><a class="lp-brand" href="/">
-      <span class="lp-brand-mark">{icon_book()}</span><span>Acadmess</span></a>
+      <span class="lp-brand-mark">{icon_brand_logo(30)}</span><span>Acadmess</span></a>
       <p>Your academic materials, organized for the AI tools you use.</p></div>{columns}
     </div><div class="lp-footer-bottom"><span>&copy; Acadmess. Open source academic knowledge tools.</span>
       <a href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer">{icon_github(15)} GitHub</a>
@@ -661,6 +663,7 @@ def _render_landing_page(is_authenticated: bool) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1" />'
         '<meta name="description" content="Organize your academic materials and connect them to ChatGPT, Claude, and other MCP clients with course context and source references." />'
         '<meta name="theme-color" content="#ffffff" />'
+        f'<link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />'
         '<title>Acadmess — Your study materials. Every AI. One knowledge base.</title>'
         f"<style>{LANDING_STYLES}</style></head><body>"
         + _render_navbar(is_authenticated)

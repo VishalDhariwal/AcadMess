@@ -420,7 +420,7 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     assert client_a.get("/app", follow_redirects=False).headers["location"] == (
         "/login?next=%2Fapp"
     )
-    assert "Create your Acadmess account" in client_a.get("/signup").text
+    assert "Create your account" in client_a.get("/signup").text
 
     # User A signs up -> automatically gets a private Personal Workspace
     signup_a = client_a.post(
@@ -443,6 +443,9 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     dash_a = client_a.get("/app")
     assert dash_a.status_code == 200
     assert "Welcome back, Alice" in dash_a.text
+    assert '<details class="account-menu">' in dash_a.text
+    assert "REST API Docs" not in dash_a.text
+    assert 'class="ws-picker"' not in dash_a.text
     assert "/ 100 MB" in dash_a.text
     assert "Connect LLM" in dash_a.text
     assert "Semester Curriculum" not in dash_a.text

@@ -68,11 +68,12 @@ a { color: inherit; text-decoration: none; }
   letter-spacing: -0.01em;
 }
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  padding: 3px;
   display: grid;
   place-items: center;
 }

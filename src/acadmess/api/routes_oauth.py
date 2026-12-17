@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import ContainerDep, PortalApiDep
-from acadmess.api.ui.icons import icon_book
+from acadmess.api.ui.icons import brand_logo_data_uri, icon_brand_logo
 from acadmess.auth.oauth_server import (
     AcadmessOAuthProvider,
     PendingConsentTx,
@@ -174,6 +174,7 @@ def _render_oauth_login_html(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />
   <title>Authorize Acadmess — Connect LLM</title>
   <style>
     body {{
@@ -187,8 +188,8 @@ def _render_oauth_login_html(
       font-weight: 700; font-size: 1.08rem;
     }}
     .brand-mark {{
-      width: 30px; height: 30px; border-radius: 8px;
-      background: #eff6ff; color: #2563eb; display: grid; place-items: center;
+      width: 36px; height: 36px; border-radius: 9px; padding: 3px;
+      background: #ffffff; border: 1px solid #e5e7eb; display: grid; place-items: center;
     }}
     .card {{
       background: #fff; border: 1px solid #e5e7eb;
@@ -206,7 +207,9 @@ def _render_oauth_login_html(
 </head>
 <body>
   <div class="wrap">
-    <div class="brand"><span class="brand-mark">{icon_book(18)}</span><span>Acadmess</span></div>
+    <div class="brand">
+      <span class="brand-mark">{icon_brand_logo(26)}</span><span>Acadmess</span>
+    </div>
     <div class="card">
       <h2 style="margin-top:0;font-size:1.25rem;letter-spacing:-0.01em;">
         Connect External AI to Acadmess
@@ -270,6 +273,7 @@ def _render_workspace_consent_html(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />
   <title>Choose Workspaces — Acadmess OAuth</title>
   <style>
     body {{
@@ -283,8 +287,8 @@ def _render_workspace_consent_html(
       font-weight: 700; font-size: 1.08rem;
     }}
     .brand-mark {{
-      width: 30px; height: 30px; border-radius: 8px;
-      background: #eff6ff; color: #2563eb; display: grid; place-items: center;
+      width: 36px; height: 36px; border-radius: 9px; padding: 3px;
+      background: #ffffff; border: 1px solid #e5e7eb; display: grid; place-items: center;
     }}
     .card {{
       background: #fff; border: 1px solid #e5e7eb;
@@ -297,7 +301,9 @@ def _render_workspace_consent_html(
 </head>
 <body>
   <div class="wrap">
-    <div class="brand"><span class="brand-mark">{icon_book(18)}</span><span>Acadmess</span></div>
+    <div class="brand">
+      <span class="brand-mark">{icon_brand_logo(26)}</span><span>Acadmess</span>
+    </div>
     <div class="card">
       <h2 style="margin-top:0;font-size:1.25rem;letter-spacing:-0.01em;">
         Choose Workspaces to Share

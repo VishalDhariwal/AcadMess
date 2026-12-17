@@ -62,10 +62,48 @@ def test_auth_success_defaults_and_explicit_next_redirects(tmp_path: Path) -> No
     app, _container, _state = _portal_app(tmp_path)
     client = TestClient(app)
 
-    assert 'class="brand" href="/"' in client.get("/login").text
-    assert 'name="next" value="/app"' in client.get("/login").text
-    assert 'class="brand" href="/"' in client.get("/signup").text
-    assert 'name="next" value="/app"' in client.get("/signup").text
+    login_page = client.get("/login").text
+    signup_page = client.get("/signup").text
+    assert 'class="brand" href="/"' in login_page
+    assert 'name="next" value="/app"' in login_page
+    assert "Your academic knowledge, everywhere." in login_page
+    assert "Welcome back" in login_page
+    assert "Sign in to access your academic workspace." in login_page
+    assert 'autocomplete="current-password"' in login_page
+    assert 'aria-label="Show password"' in login_page
+    assert 'data-loading-text="Signing in…"' in login_page
+    assert "pwInput.type = showing ? 'password' : 'text'" in login_page
+    assert "submit.disabled = true" in login_page
+    assert 'class="brand" href="/"' in signup_page
+    assert 'name="next" value="/app"' in signup_page
+    assert "Create your account" in signup_page
+    assert 'details class="optional-invite"' in signup_page
+    assert 'autocomplete="new-password"' in signup_page
+    assert 'data-loading-text="Creating account…"' in signup_page
+    assert "@media (max-width: 520px)" in signup_page
+    assert "PERSONAL &amp; UNIVERSITY PORTAL" not in login_page
+    assert 'name="next" value="/app"' in client.get("/login?next=https://bad.example").text
+
+    invalid_signup = client.post(
+        "/signup",
+        data={
+            "full_name": "Short Password User",
+            "email": "short-password@example.com",
+            "password": "short",
+        },
+    )
+    assert invalid_signup.status_code == 400
+    assert "Password must be at least 8 characters long." in invalid_signup.text
+    invalid_email_signup = client.post(
+        "/signup",
+        data={
+            "full_name": "Invalid Email User",
+            "email": "not-an-email",
+            "password": "password123",
+        },
+    )
+    assert invalid_email_signup.status_code == 400
+    assert "Enter a valid email address." in invalid_email_signup.text
 
     default_signup = client.post(
         "/signup",
@@ -80,6 +118,14 @@ def test_auth_success_defaults_and_explicit_next_redirects(tmp_path: Path) -> No
     assert default_signup.headers["location"] == "/app"
 
     client.get("/logout", follow_redirects=False)
+    failed_login = client.post(
+        "/login",
+        data={"email": "landing-default@example.com", "password": "wrong-password"},
+    )
+    assert failed_login.status_code == 401
+    assert 'role="alert"' in failed_login.text
+    assert "Invalid email or password." in failed_login.text
+
     default_login = client.post(
         "/login",
         data={"email": "landing-default@example.com", "password": "password123"},
