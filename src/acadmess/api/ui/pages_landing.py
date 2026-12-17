@@ -54,7 +54,8 @@ def _render_navbar(is_authenticated: bool) -> str:
         )
         links += '<li class="lp-mobile-login"><a href="/login">Login</a></li>'
     return f"""
-<header class="lp-header">
+<div class="lp-page-progress" aria-hidden="true"><span id="lp-page-progress"></span></div>
+<header class="lp-header" id="lp-header">
   <nav class="lp-nav lp-wrap" aria-label="Main navigation">
     <a class="lp-brand" href="/" aria-label="Acadmess home">
       <span class="lp-brand-mark">{icon_book()}</span><span>Acadmess</span>
@@ -84,14 +85,14 @@ def _render_hero(is_authenticated: bool) -> str:
 <main id="main-content">
   <section class="lp-hero" id="product" aria-labelledby="hero-title">
     <div class="lp-wrap lp-hero-grid">
-      <div class="lp-hero-copy">
-        <span class="lp-badge">{icon_sparkles()} Academic Knowledge Engine</span>
-        <h1 id="hero-title">Your study materials.<br>Every AI.<br><span>One knowledge base.</span></h1>
-        <p>Keep your course materials in one structured knowledge base, then connect the AI tools you already use to the exact slides, notes, and sources behind an answer.</p>
-        <div class="lp-hero-actions">{primary}<a class="lp-button lp-button-quiet" href="#how-it-works">See How It Works</a></div>
-        <div class="lp-compat"><span class="lp-compat-label">Connect your study library to</span>{compatibility}</div>
+      <div class="lp-hero-copy" data-reveal-group>
+        <span class="lp-badge" data-reveal>{icon_sparkles()} Academic Knowledge Engine</span>
+        <h1 id="hero-title" data-reveal>Your study materials.<br>Every AI.<br><span>One knowledge base.</span></h1>
+        <p data-reveal>Keep your course materials in one structured knowledge base, then connect the AI tools you already use to the exact slides, notes, and sources behind an answer.</p>
+        <div class="lp-hero-actions" data-reveal>{primary}<a class="lp-button lp-button-quiet" href="#how-it-works">See How It Works</a></div>
+        <div class="lp-compat" data-reveal><span class="lp-compat-label">Connect your study library to</span>{compatibility}</div>
       </div>
-      <div class="lp-hero-art" aria-label="Acadmess workspace and source retrieval preview">
+      <div class="lp-hero-art" data-reveal="from-right" aria-label="Acadmess workspace and source retrieval preview">
         <span class="lp-orb lp-orb-one"></span><span class="lp-orb lp-orb-two"></span>
         <div class="lp-floating-note lp-float-upload">{icon_file()} Your course materials, organized</div>
         <div class="lp-workspace-preview">
@@ -135,19 +136,19 @@ def _render_problem() -> str:
         ("04", "Details are hard to find", "Finding the right lecture, slide, table, or note takes time."),
     )
     cards = "".join(
-        f'<article class="lp-pain-card"><span class="lp-pain-num">{number}</span>'
+        f'<article class="lp-pain-card" data-reveal><span class="lp-pain-num">{number}</span>'
         f"<h3>{title}</h3><p>{description}</p></article>"
         for number, title, description in pain_points
     )
     return f"""
   <section class="lp-section lp-band" aria-labelledby="problem-title">
     <div class="lp-wrap lp-problem-grid">
-      <div class="lp-sticky-copy"><span class="lp-kicker">The everyday friction</span>
-        <h2 id="problem-title">Studying with scattered materials is hard.</h2>
-        <p>Your classes have their own structure and context. Your study tools should be able to use it.</p>
+      <div class="lp-sticky-copy" data-reveal-group><span class="lp-kicker">The everyday friction</span>
+        <h2 id="problem-title" data-reveal>Studying with scattered materials is hard.</h2>
+        <p data-reveal>Your classes have their own structure and context. Your study tools should be able to use it.</p>
       </div>
-      <div><div class="lp-pain-grid">{cards}</div>
-        <div class="lp-converge"><span class="lp-converge-icon">{icon_layers()}</span>
+      <div><div class="lp-pain-grid" data-reveal-group>{cards}</div>
+        <div class="lp-converge" data-reveal><span class="lp-converge-icon">{icon_layers()}</span>
           <div><strong>One centralized academic knowledge layer</strong>
           <small>Organized once. Available to the AI tools you choose.</small></div>
         </div>
@@ -197,18 +198,17 @@ def _render_how_it_works() -> str:
     for idx, (title, heading, description, bullets) in enumerate(stages, start=1):
         active = " active" if idx == 1 else ""
         tabs.append(
-            f'<button type="button" class="lp-step-tab{active}" data-stage="{idx - 1}" '
+            f'<button type="button" class="lp-step-tab{active}" data-reveal data-stage="{idx - 1}" '
             f'aria-pressed="{str(idx == 1).lower()}" aria-controls="lp-stage-panel">'
             f'<span class="lp-step-tab-number">0{idx}</span><span class="lp-step-tab-label">{title}'
             f"<small>{('Add materials', 'Build course context', 'Use your connected AI')[idx - 1]}</small>"
             "</span></button>"
         )
-        hidden = "" if idx == 1 else " hidden"
         bullet_html = "".join(
             f"<li>{icon_check_circle(15)}<span>{bullet}</span></li>" for bullet in bullets
         )
         panels.append(
-            f'<div class="lp-stage-panel" data-panel="{idx - 1}"{hidden}>'
+            f'<div class="lp-stage-panel" data-panel="{idx - 1}">'
             f'<div class="lp-stage-copy"><span class="lp-stage-step">Step 0{idx}</span>'
             f"<h3>{heading}</h3><p>{description}</p><ul class=\"lp-stage-list\">{bullet_html}</ul></div>"
             f'<div class="lp-stage-visual">{_render_stage_visual(idx)}</div></div>'
@@ -216,16 +216,16 @@ def _render_how_it_works() -> str:
     return f"""
   <section class="lp-section" id="how-it-works" aria-labelledby="how-title">
     <div class="lp-wrap">
-      <div class="lp-how-head"><div><span class="lp-kicker">A simple study workflow</span>
-        <h2 id="how-title">From course files to useful context.</h2>
-        <p class="lp-section-intro">Set up your academic library once. Keep it organized, then connect the tools that help you study.</p>
+      <div class="lp-how-head"><div data-reveal-group><span class="lp-kicker">A simple study workflow</span>
+        <h2 id="how-title" data-reveal>From course files to useful context.</h2>
+        <p class="lp-section-intro" data-reveal>Set up your academic library once. Keep it organized, then connect the tools that help you study.</p>
       </div></div>
       <div class="lp-timeline" id="lp-timeline">
-        <div class="lp-step-tabs" role="group" aria-label="How Acadmess works">
+        <div class="lp-step-tabs" role="group" aria-label="How Acadmess works" data-reveal-group>
           <span class="lp-step-track" aria-hidden="true"><span class="lp-step-progress" id="lp-step-progress"></span></span>
           {''.join(tabs)}
         </div>
-        <div class="lp-stage" id="lp-stage-panel" aria-live="polite">{''.join(panels)}</div>
+        <div class="lp-stage" id="lp-stage-panel" aria-live="polite" data-reveal>{''.join(panels)}</div>
       </div>
     </div>
   </section>"""
@@ -240,18 +240,18 @@ def _render_capabilities() -> str:
         (icon_layers(), "Private Workspaces", "Use an isolated Personal Workspace or role-scoped, semester-isolated University Workspaces."),
     )
     cards = "".join(
-        f'<article class="lp-cap-card"><span class="lp-cap-icon">{icon}</span>'
+        f'<article class="lp-cap-card" data-reveal><span class="lp-cap-icon">{icon}</span>'
         f"<h3>{title}</h3><p>{description}</p></article>"
         for icon, title, description in items
     )
     return f"""
   <section class="lp-section lp-band" aria-labelledby="capabilities-title">
     <div class="lp-wrap lp-cap-layout">
-      <div class="lp-cap-lead"><span class="lp-kicker">Built for real course material</span>
-        <h2 id="capabilities-title">A careful foundation for academic context.</h2>
-        <p>Acadmess organizes and retrieves the content your courses already contain, then makes source context available to your connected tools.</p>
+      <div class="lp-cap-lead" data-reveal-group><span class="lp-kicker">Built for real course material</span>
+        <h2 id="capabilities-title" data-reveal>A careful foundation for academic context.</h2>
+        <p data-reveal>Acadmess organizes and retrieves the content your courses already contain, then makes source context available to your connected tools.</p>
       </div>
-      <div class="lp-cap-grid">{cards}</div>
+      <div class="lp-cap-grid" data-reveal-group>{cards}</div>
     </div>
   </section>"""
 
@@ -260,10 +260,10 @@ def _render_for_whom() -> str:
     return f"""
   <section class="lp-section" id="universities" aria-labelledby="audience-title">
     <div class="lp-wrap"><span class="lp-kicker">Made for the way you learn</span>
-      <h2 id="audience-title">A shared foundation, for students and universities.</h2>
-      <p class="lp-section-intro">Start with a personal study library or organize course materials across a university workspace.</p>
+      <h2 id="audience-title" data-reveal>A shared foundation, for students and universities.</h2>
+      <p class="lp-section-intro" data-reveal>Start with a personal study library or organize course materials across a university workspace.</p>
       <div class="lp-audience-grid">
-        <article class="lp-audience-card"><span class="lp-cap-icon">{icon_book()}</span>
+        <article class="lp-audience-card" data-reveal="from-left"><span class="lp-cap-icon">{icon_book()}</span>
           <h3>For Individual Students</h3>
           <p>A private home for your study materials and the AI tools you choose.</p>
           <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private personal library</span></li>
@@ -271,7 +271,7 @@ def _render_for_whom() -> str:
             <li>{icon_check_circle(16)}<span>Connect your own ChatGPT or Claude account</span></li></ul>
           <a class="lp-button" href="/signup">Create Personal Workspace {icon_arrow_right()}</a>
         </article>
-        <article class="lp-audience-card university"><span class="lp-cap-icon">{icon_building()}</span>
+        <article class="lp-audience-card university" data-reveal="from-right"><span class="lp-cap-icon">{icon_building()}</span>
           <h3>For Universities</h3>
           <p>Keep course materials and access organized around your academic structure.</p>
           <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Courses and semester curriculum</span></li>
@@ -288,17 +288,17 @@ def _render_about() -> str:
     return f"""
   <section class="lp-section lp-band" id="about" aria-labelledby="about-title">
     <div class="lp-wrap lp-about-grid">
-      <div class="lp-about-illustration" aria-hidden="true">
+      <div class="lp-about-illustration" data-reveal aria-hidden="true">
         <span class="lp-about-glow"></span>
         <div class="lp-paper back"><div class="lp-paper-top">{icon_file(15)} Lecture notes</div><div class="lp-paper-title">Course overview</div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div><div class="lp-paper-highlight"></div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div></div>
         <div class="lp-paper front"><div class="lp-paper-top">{icon_book(15)} Study library</div><div class="lp-paper-title">Academic knowledge</div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div><div class="lp-paper-highlight"></div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div></div>
         <span class="lp-orbit-tag top">{icon_sparkles()} AI, with your course context</span>
         <span class="lp-orbit-tag bottom">{icon_check_circle()} Your sources stay visible</span>
       </div>
-      <div class="lp-about-copy"><span class="lp-kicker">Why Acadmess</span>
-        <h2 id="about-title">Making academic knowledge more accessible to AI.</h2>
-        <p class="lp-about-mission">Acadmess helps organize academic materials into a structured knowledge base that external AI tools can use with relevant course context and source references.</p>
-        <p>Keep the study tools you prefer. Acadmess gives them a clearer way to work with the materials, structure, and references that belong to your courses.</p>
+      <div class="lp-about-copy" data-reveal-group><span class="lp-kicker">Why Acadmess</span>
+        <h2 id="about-title" data-reveal>Making academic knowledge more accessible to AI.</h2>
+        <p class="lp-about-mission" data-reveal>Acadmess helps organize academic materials into a structured knowledge base that external AI tools can use with relevant course context and source references.</p>
+        <p data-reveal>Keep the study tools you prefer. Acadmess gives them a clearer way to work with the materials, structure, and references that belong to your courses.</p>
       </div>
     </div>
   </section>"""
@@ -308,7 +308,7 @@ def _render_contribute_and_contact() -> str:
     return f"""
   <section class="lp-section" id="contribute" aria-labelledby="contribute-title">
     <div class="lp-wrap lp-split-grid">
-      <article class="lp-open-card"><span class="lp-kicker">Open source</span>
+      <article class="lp-open-card" data-reveal="from-left"><span class="lp-kicker">Open source</span>
         <h2 id="contribute-title">Help make Acadmess better.</h2>
         <p>Found a bug or have an idea to improve Acadmess? Open an issue on GitHub. Contributions and feedback are welcome.</p>
         <div class="lp-action-links">
@@ -318,7 +318,7 @@ def _render_contribute_and_contact() -> str:
           <a class="lp-action-link" href="{GITHUB_CONTRIBUTING}" target="_blank" rel="noopener noreferrer">{icon_book(16)} Contributing Guide</a>
         </div>
       </article>
-      <article class="lp-contact-card" id="contact"><span class="lp-kicker">Contact</span>
+      <article class="lp-contact-card" id="contact" data-reveal="from-right"><span class="lp-kicker">Contact</span>
         <h2>Let’s build a better study workflow.</h2>
         <p>Share a question, report a problem, or explore the project through its public GitHub channels.</p>
         <div class="lp-contact-links">
@@ -335,7 +335,7 @@ def _render_final_cta(is_authenticated: bool) -> str:
     label = "Open Your Workspace" if is_authenticated else "Create Your Workspace"
     return f"""
   <section class="lp-final-cta lp-band" aria-labelledby="final-cta-title">
-    <div class="lp-wrap"><div class="lp-cta-box"><div class="lp-cta-copy">
+    <div class="lp-wrap"><div class="lp-cta-box" data-reveal><div class="lp-cta-copy">
       <h2 id="final-cta-title">Give your academic knowledge a home.</h2>
       <p>Organize your materials and bring the context to the AI tools you use.</p>
     </div><a class="lp-button" href="{href}">{label} {icon_arrow_right()}</a></div></div>
@@ -369,8 +369,18 @@ def _render_footer() -> str:
 
 _LANDING_SCRIPT = r"""
 (() => {
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const menuButton = document.getElementById('lp-menu-toggle');
   const nav = document.getElementById('lp-navigation');
+  const header = document.getElementById('lp-header');
+  const pageProgress = document.getElementById('lp-page-progress');
+  const hero = document.querySelector('.lp-hero');
+  const heroArt = document.querySelector('.lp-hero-art');
+  const timeline = document.getElementById('lp-timeline');
+  const tabs = Array.from(document.querySelectorAll('.lp-step-tab'));
+  const panels = Array.from(document.querySelectorAll('.lp-stage-panel'));
+  const stageProgress = document.getElementById('lp-step-progress');
+
   if (menuButton && nav) {
     menuButton.addEventListener('click', () => {
       const isOpen = menuButton.getAttribute('aria-expanded') === 'true';
@@ -387,52 +397,106 @@ _LANDING_SCRIPT = r"""
       if (event.key === 'Escape') {
         nav.classList.remove('open');
         menuButton.setAttribute('aria-expanded', 'false');
+        menuButton.setAttribute('aria-label', 'Open navigation menu');
         menuButton.focus();
       }
     });
   }
 
-  const timeline = document.getElementById('lp-timeline');
-  const tabs = Array.from(document.querySelectorAll('.lp-step-tab'));
-  const panels = Array.from(document.querySelectorAll('.lp-stage-panel'));
-  const progress = document.getElementById('lp-step-progress');
-  if (!timeline || tabs.length === 0 || panels.length === 0) return;
-
+  let manualStage = false;
   let ticking = false;
-  const showStage = (index) => {
+  const showStage = (index, fromScroll = false) => {
     tabs.forEach((tab, i) => {
       const active = i === index;
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-pressed', String(active));
     });
     panels.forEach((panel, i) => {
-      panel.hidden = i !== index;
+      const active = i === index;
+      panel.hidden = !active;
+      panel.inert = !active;
+      panel.setAttribute('aria-hidden', String(!active));
+      panel.classList.toggle('is-active', active);
     });
+    if (!fromScroll && stageProgress) {
+      stageProgress.style.width = `${(index / Math.max(1, tabs.length - 1)) * 100}%`;
+    }
   };
-  tabs.forEach((tab, index) => tab.addEventListener('click', () => showStage(index)));
+  if (timeline && tabs.length && panels.length) {
+    document.body.classList.add('lp-js-enabled');
+    showStage(0, true);
+    tabs.forEach((tab, index) => tab.addEventListener('click', () => {
+      manualStage = true;
+      showStage(index);
+    }));
+  }
+
+  if (!reduceMotion && 'IntersectionObserver' in window) {
+    document.body.classList.add('lp-motion-ready');
+    document.querySelectorAll('[data-reveal-group]').forEach((group) => {
+      const children = Array.from(group.querySelectorAll('[data-reveal]'))
+        .filter((item) => item.closest('[data-reveal-group]') === group);
+      children.forEach((item, index) => {
+        item.style.setProperty('--reveal-delay', `${Math.min(index, 6) * 85}ms`);
+      });
+    });
+    const revealObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
+    document.querySelectorAll('[data-reveal]').forEach((element) => revealObserver.observe(element));
+  }
+
+  const finePointer = window.matchMedia('(min-width: 861px) and (pointer: fine)').matches;
+  if (!reduceMotion && finePointer && heroArt) {
+    heroArt.addEventListener('pointermove', (event) => {
+      const bounds = heroArt.getBoundingClientRect();
+      const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+      const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+      heroArt.style.setProperty('--pointer-x', `${(x * 7).toFixed(1)}px`);
+      heroArt.style.setProperty('--pointer-y', `${(y * 7).toFixed(1)}px`);
+    });
+    heroArt.addEventListener('pointerleave', () => {
+      heroArt.style.setProperty('--pointer-x', '0px');
+      heroArt.style.setProperty('--pointer-y', '0px');
+    });
+  }
 
   const updateFromScroll = () => {
     ticking = false;
-    if (!progress) return;
-    const rect = timeline.getBoundingClientRect();
-    const scrollable = Math.max(1, rect.height + window.innerHeight);
-    const fraction = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / scrollable));
-    progress.style.width = `${fraction * 100}%`;
-    const index = Math.min(tabs.length - 1, Math.floor(fraction * tabs.length));
-    showStage(index);
+    if (header) header.classList.toggle('is-scrolled', window.scrollY > 8);
+    if (pageProgress) {
+      const scrollRange = document.documentElement.scrollHeight - window.innerHeight;
+      const fraction = scrollRange > 0 ? window.scrollY / scrollRange : 0;
+      pageProgress.style.transform = `scaleX(${Math.max(0, Math.min(1, fraction))})`;
+    }
+    if (timeline && tabs.length && panels.length && stageProgress) {
+      const rect = timeline.getBoundingClientRect();
+      const travel = Math.max(1, rect.height + window.innerHeight);
+      const fraction = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / travel));
+      stageProgress.style.width = `${fraction * 100}%`;
+      if (!manualStage) {
+        const index = Math.min(tabs.length - 1, Math.floor(fraction * tabs.length));
+        showStage(index, true);
+      }
+    }
+    if (!reduceMotion && hero && heroArt && finePointer) {
+      const heroTop = hero.getBoundingClientRect().top;
+      const drift = Math.max(-8, Math.min(8, -heroTop * 0.012));
+      heroArt.style.setProperty('--scroll-drift', `${drift.toFixed(1)}px`);
+    }
   };
   const onScroll = () => {
+    manualStage = false;
     if (!ticking) {
       window.requestAnimationFrame(updateFromScroll);
       ticking = true;
     }
   };
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) onScroll();
-    }, { rootMargin: '0px 0px -10% 0px' });
-    observer.observe(timeline);
-  }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   onScroll();

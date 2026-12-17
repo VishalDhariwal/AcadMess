@@ -6,6 +6,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from acadmess.api.app import create_app
+from acadmess.api.ui.landing_styles import LANDING_STYLES
+from acadmess.api.ui.pages_landing import _render_landing_page
 from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, create_admin_session_token
 from tests.unit.test_phase15_unified_portal import _build_portal_env
 
@@ -123,3 +125,17 @@ def test_legacy_dashboard_redirects_preserve_ui_subroutes(tmp_path: Path) -> Non
         assert response.headers["location"] == "/app"
 
     assert client.get("/ui/subjects").status_code == 401
+
+
+def test_motion_markup_is_progressive_and_has_responsive_reduced_motion_rules() -> None:
+    page = _render_landing_page(False)
+
+    assert 'id="lp-page-progress"' in page
+    assert 'data-reveal="from-right"' in page
+    assert 'data-reveal="from-left"' in page
+    assert all(f'data-panel="{index}"' in page for index in range(3))
+    assert "hidden>" not in page
+    assert "lp-step-tab" in page
+    assert "prefers-reduced-motion: reduce" in LANDING_STYLES
+    assert "max-width: 860px" in LANDING_STYLES
+    assert "max-width: 600px" in LANDING_STYLES
