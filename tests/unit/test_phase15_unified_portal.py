@@ -395,8 +395,11 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     client_a = TestClient(app)
     client_b = TestClient(app)
 
-    # Unauthenticated request redirects to /login; /signup renders registration form
-    assert client_a.get("/", follow_redirects=False).headers["location"] == "/login"
+    # Landing is public; the authenticated dashboard redirects to /login.
+    assert client_a.get("/").status_code == 200
+    assert client_a.get("/app", follow_redirects=False).headers["location"] == (
+        "/login?next=%2Fapp"
+    )
     assert "Create your Acadmess account" in client_a.get("/signup").text
 
     # User A signs up -> automatically gets a private Personal Workspace
@@ -417,7 +420,7 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     assert state["workspaces"][0].kind == "personal"
 
     # Portal renders Personal Workspace SaaS Dashboard, quota card, and separate routes
-    dash_a = client_a.get("/")
+    dash_a = client_a.get("/app")
     assert dash_a.status_code == 200
     assert "Welcome back, Alice" in dash_a.text
     assert "/ 100 MB" in dash_a.text
@@ -526,7 +529,7 @@ def test_university_admin_teacher_and_student_invite_portal(tmp_path: Path) -> N
         ).status_code
         == 303
     )
-    admin_dash = admin_c.get("/")
+    admin_dash = admin_c.get("/app")
     assert "Members &amp; Teachers" in admin_dash.text
     assert "Student Invite Codes" in admin_dash.text
 
@@ -657,7 +660,7 @@ def test_university_admin_teacher_and_student_invite_portal(tmp_path: Path) -> N
         data={"workspace_id": str(uni_ws.id)},
         follow_redirects=False,
     )
-    stu_dash = student_c.get("/")
+    stu_dash = student_c.get("/app")
     assert stu_dash.status_code == 200
     assert "Student View" in stu_dash.text
     assert "nlp_pub" in stu_dash.text

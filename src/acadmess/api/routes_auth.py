@@ -28,11 +28,11 @@ class _AuthFormError(Exception):
 
 def _safe_next_url(next_url: str | None) -> str:
     if not next_url:
-        return "/"
+        return "/app"
     cleaned = next_url.strip()
     if cleaned.startswith("/") and not cleaned.startswith("//"):
         return cleaned
-    return "/"
+    return "/app"
 
 
 def _set_session_cookie(resp: RedirectResponse, *, token: str, secure: bool) -> None:
@@ -132,11 +132,11 @@ def _render_auth_shell(
 </head>
 <body>
   <div class="shell">
-    <div class="brand">
+    <a class="brand" href="/" style="text-decoration:none;color:inherit;">
       <span class="brand-mark">{icon_book(18)}</span>
       <span>Acadmess</span>
       <span class="pill">{html.escape(pill)}</span>
-    </div>
+    </a>
     <div class="card">
       <h1>{html.escape(heading)}</h1>
       <p class="sub">{html.escape(subtitle)}</p>
@@ -160,7 +160,7 @@ def _render_auth_shell(
 </html>"""
 
 
-def _render_portal_login_html(error: str | None = None, *, next_url: str = "/") -> str:
+def _render_portal_login_html(error: str | None = None, *, next_url: str = "/app") -> str:
     safe_next = html.escape(_safe_next_url(next_url))
     form_html = f"""
       <form id="login-form" method="post" action="/login">
@@ -194,7 +194,7 @@ def _render_portal_login_html(error: str | None = None, *, next_url: str = "/") 
 def _render_signup_html(
     error: str | None = None,
     *,
-    next_url: str = "/",
+    next_url: str = "/app",
     full_name: str = "",
     email: str = "",
     invite_code: str = "",
@@ -239,7 +239,7 @@ def _render_signup_html(
     )
 
 
-def _render_admin_login_html(error: str | None = None, *, next_url: str = "/") -> str:
+def _render_admin_login_html(error: str | None = None, *, next_url: str = "/app") -> str:
     safe_next = html.escape(_safe_next_url(next_url))
     form_html = f"""
       <form id="login-form" method="post" action="/admin/login">
@@ -273,7 +273,7 @@ def _render_admin_login_html(error: str | None = None, *, next_url: str = "/") -
 
 
 @router.get("/login", response_class=HTMLResponse)
-def portal_login_page(next: str = Query(default="/")) -> HTMLResponse:
+def portal_login_page(next: str = Query(default="/app")) -> HTMLResponse:
     return HTMLResponse(content=_render_portal_login_html(next_url=next))
 
 
@@ -282,7 +282,7 @@ def portal_login_submit(
     container: ContainerDep,
     email: Annotated[str, Form(...)],
     password: Annotated[str, Form(...)],
-    next: Annotated[str, Form()] = "/",
+    next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
     target = _safe_next_url(next)
     try:
@@ -321,7 +321,7 @@ def portal_login_submit(
 
 @router.get("/signup", response_class=HTMLResponse)
 def portal_signup_page(
-    next: str = Query(default="/"), code: str = Query(default="")
+    next: str = Query(default="/app"), code: str = Query(default="")
 ) -> HTMLResponse:
     return HTMLResponse(content=_render_signup_html(next_url=next, invite_code=code))
 
@@ -333,7 +333,7 @@ def portal_signup_submit(
     email: Annotated[str, Form(...)],
     password: Annotated[str, Form(...)],
     invite_code: Annotated[str, Form()] = "",
-    next: Annotated[str, Form()] = "/",
+    next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
     target = _safe_next_url(next)
     cleaned_code = invite_code.strip()
@@ -437,7 +437,7 @@ def switch_portal_workspace(
             detail="You are not a member of the requested workspace.",
         )
 
-    resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    resp = RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
         key=WORKSPACE_COOKIE_NAME,
         value=str(target_id),
@@ -450,7 +450,7 @@ def switch_portal_workspace(
 
 
 @router.get("/admin/login", response_class=HTMLResponse)
-def admin_login_page(next: str = Query(default="/")) -> HTMLResponse:
+def admin_login_page(next: str = Query(default="/app")) -> HTMLResponse:
     return HTMLResponse(content=_render_admin_login_html(next_url=next))
 
 
@@ -459,7 +459,7 @@ def admin_login_submit(
     container: ContainerDep,
     email: Annotated[str, Form(...)],
     password: Annotated[str, Form(...)],
-    next: Annotated[str, Form()] = "/",
+    next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
     target = _safe_next_url(next)
     with container.session_provider() as session:

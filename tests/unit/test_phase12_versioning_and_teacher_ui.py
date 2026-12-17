@@ -234,7 +234,7 @@ def test_document_versioning_staging_publish_and_rollback(tmp_path: Path) -> Non
         # Admin login supports ?next= redirect (and ignores external // redirects)
         redir_resp = client.get("/ui/documents/" + str(uuid.uuid4()), follow_redirects=False)
         assert redir_resp.status_code == 303
-        assert redir_resp.headers["location"].startswith("/login?next=/ui/documents/")
+        assert redir_resp.headers["location"].startswith("/login?next=%2Fui%2Fdocuments%2F")
 
         login = client.post(
             "/admin/login",
@@ -242,7 +242,7 @@ def test_document_versioning_staging_publish_and_rollback(tmp_path: Path) -> Non
             follow_redirects=False,
         )
         assert login.status_code == 303
-        assert login.headers["location"] == "/"
+        assert login.headers["location"] == "/app"
 
         # 1. Upload v1 as published
         up1 = client.post(
@@ -333,7 +333,7 @@ def test_curriculum_toggle_delete_and_scalable_teacher_dashboard(tmp_path: Path)
         assert patched.json()["is_elective"] is True
         assert patched.json()["elective_group"] == "AI Track"
 
-        dash = client.get("/")
+        dash = client.get("/app")
         assert dash.status_code == 200
         assert "Your Subjects" in dash.text
         assert "Recent Materials" in dash.text

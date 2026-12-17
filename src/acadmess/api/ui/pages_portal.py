@@ -297,7 +297,7 @@ document.getElementById('mat-status-filter')?.addEventListener('change', applyMa
 """
 
 
-@router.get("/", response_class=HTMLResponse)
+@router.get("/app", response_class=HTMLResponse)
 def portal_dashboard(ctx: PortalUiDep) -> HTMLResponse:
     snap = load_portal_snapshot(ctx)
     first_name = "there"

@@ -277,7 +277,7 @@ def require_portal_ui(request: Request, container: ContainerDep) -> PortalContex
             path = request.url.path
             target = "/login"
             if path and path != "/":
-                target = f"/login?next={quote(path, safe='/')}"
+                target = f"/login?next={quote(path, safe='')}"
             raise HTTPException(
                 status_code=status.HTTP_303_SEE_OTHER,
                 headers={"Location": target},
@@ -310,7 +310,7 @@ def require_admin_ui(request: Request, container: ContainerDep) -> ApiContainer:
             path = request.url.path
             target = "/login"
             if path and path != "/":
-                target = f"/login?next={quote(path, safe='/')}"
+                target = f"/login?next={quote(path, safe='')}"
             raise HTTPException(
                 status_code=status.HTTP_303_SEE_OTHER,
                 headers={"Location": target},

@@ -1,0 +1,479 @@
+"""Public marketing routes, intentionally independent from portal data."""
+
+# Long lines inside the HTML and JavaScript templates are more readable as markup.
+# ruff: noqa: E501
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from acadmess.api.ui.icons import (
+    icon_arrow_right,
+    icon_book,
+    icon_building,
+    icon_check_circle,
+    icon_file,
+    icon_github,
+    icon_layers,
+    icon_link,
+    icon_message_square,
+    icon_sparkles,
+    svg,
+)
+from acadmess.api.ui.landing_styles import LANDING_STYLES
+from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, verify_admin_session_token
+
+router = APIRouter(tags=["landing"])
+
+GITHUB_REPO = "https://github.com/VishalDhariwal/AcadMess"
+GITHUB_ISSUES = f"{GITHUB_REPO}/issues"
+GITHUB_NEW_ISSUE = f"{GITHUB_ISSUES}/new"
+GITHUB_CONTRIBUTING = f"{GITHUB_REPO}/blob/main/CONTRIBUTING.md"
+
+
+def _render_navbar(is_authenticated: bool) -> str:
+    links = "".join(
+        f'<li><a href="#{anchor}">{label}</a></li>'
+        for anchor, label in (
+            ("product", "Product"),
+            ("how-it-works", "How it works"),
+            ("universities", "For Universities"),
+            ("about", "About"),
+            ("contribute", "Contribute"),
+            ("contact", "Contact"),
+        )
+    )
+    if is_authenticated:
+        actions = (
+            '<a class="lp-button" href="/app">Open Dashboard'
+            f"{icon_arrow_right()}</a><a href=\"/logout\">Sign out</a>"
+        )
+    else:
+        actions = (
+            '<a class="lp-mobile-hide" href="/login">Login</a>'
+            '<a class="lp-button" href="/signup">Get Started</a>'
+        )
+        links += '<li class="lp-mobile-login"><a href="/login">Login</a></li>'
+    return f"""
+<header class="lp-header">
+  <nav class="lp-nav lp-wrap" aria-label="Main navigation">
+    <a class="lp-brand" href="/" aria-label="Acadmess home">
+      <span class="lp-brand-mark">{icon_book()}</span><span>Acadmess</span>
+    </a>
+    <button class="lp-mobile-toggle" type="button" aria-label="Open navigation menu"
+      aria-expanded="false" aria-controls="lp-navigation" id="lp-menu-toggle">
+      <span class="lp-menu-icon">{svg('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>')}</span>
+    </button>
+    <ul class="lp-links" id="lp-navigation">{links}</ul>
+    <div class="lp-auth-links">{actions}</div>
+  </nav>
+</header>"""
+
+
+def _render_hero(is_authenticated: bool) -> str:
+    primary_href = "/app" if is_authenticated else "/signup"
+    primary_text = "Open Dashboard" if is_authenticated else "Get Started Free"
+    primary = (
+        f'<a class="lp-button" href="{primary_href}">{primary_text}'
+        f"{icon_arrow_right()}</a>"
+    )
+    compatibility = "".join(
+        f'<span class="lp-compat-item">{icon_check_circle(14)}{label}</span>'
+        for label in ("Works with ChatGPT", "Works with Claude", "MCP Compatible")
+    )
+    return f"""
+<main id="main-content">
+  <section class="lp-hero" id="product" aria-labelledby="hero-title">
+    <div class="lp-wrap lp-hero-grid">
+      <div class="lp-hero-copy">
+        <span class="lp-badge">{icon_sparkles()} Academic Knowledge Engine</span>
+        <h1 id="hero-title">Your study materials.<br>Every AI.<br><span>One knowledge base.</span></h1>
+        <p>Keep your course materials in one structured knowledge base, then connect the AI tools you already use to the exact slides, notes, and sources behind an answer.</p>
+        <div class="lp-hero-actions">{primary}<a class="lp-button lp-button-quiet" href="#how-it-works">See How It Works</a></div>
+        <div class="lp-compat"><span class="lp-compat-label">Connect your study library to</span>{compatibility}</div>
+      </div>
+      <div class="lp-hero-art" aria-label="Acadmess workspace and source retrieval preview">
+        <span class="lp-orb lp-orb-one"></span><span class="lp-orb lp-orb-two"></span>
+        <div class="lp-floating-note lp-float-upload">{icon_file()} Your course materials, organized</div>
+        <div class="lp-workspace-preview">
+          <aside class="lp-preview-sidebar" aria-label="Workspace preview navigation">
+            <div class="lp-mini-brand"><span class="lp-mini-mark">{icon_book(14)}</span>Acadmess</div>
+            <div class="lp-side-label">Workspace</div>
+            <div class="lp-side-item active">{icon_layers(13)} Subjects</div>
+            <div class="lp-side-item">{icon_file(13)} Materials</div>
+            <div class="lp-side-item">{icon_link(13)} Connect AI</div>
+            <div class="lp-side-label">Study library</div>
+            <div class="lp-side-item">{icon_book(13)} CSET334</div>
+            <div class="lp-side-item">{icon_book(13)} CSET335</div>
+          </aside>
+          <div class="lp-preview-main">
+            <div class="lp-preview-top"><span class="lp-preview-crumb">Personal Workspace &rsaquo; Subjects</span><span class="lp-preview-avatar">A</span></div>
+            <div class="lp-preview-heading">Your subjects</div>
+            <div class="lp-preview-sub">Course materials, ready when you need them.</div>
+            <div class="lp-subject-grid">
+              <article class="lp-subject-card"><div class="lp-subject-code"><span>CSET334</span><span>ACTIVE</span></div><strong>Operating Systems</strong><div class="lp-subject-meta">Lecture slides &amp; notes</div></article>
+              <article class="lp-subject-card"><div class="lp-subject-code"><span>CSET335</span><span>ACTIVE</span></div><strong>Computer Networks</strong><div class="lp-subject-meta">Lecture slides &amp; notes</div></article>
+            </div>
+            <div class="lp-tool-card">
+              <div class="lp-tool-head">{icon_sparkles(14)} Retrieved for your AI tool</div>
+              <div class="lp-tool-query">Context from your course materials</div>
+              <div class="lp-tool-result"><div class="lp-result-page">SLIDE 12</div><div class="lp-result-copy"><strong>CSET334 · Process Scheduling</strong>Exact source context, with the course and slide reference attached.</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="lp-floating-note lp-float-citation">{icon_check_circle()} Course and slide provenance included</div>
+      </div>
+    </div>
+  </section>
+"""
+
+
+def _render_problem() -> str:
+    pain_points = (
+        ("01", "Scattered PDFs and slides", "Course material lives across folders, drives, and downloads."),
+        ("02", "The same uploads, again", "You keep reattaching the same files whenever you switch AI tools."),
+        ("03", "AI misses your syllabus", "General answers can miss the structure and language of your course."),
+        ("04", "Details are hard to find", "Finding the right lecture, slide, table, or note takes time."),
+    )
+    cards = "".join(
+        f'<article class="lp-pain-card"><span class="lp-pain-num">{number}</span>'
+        f"<h3>{title}</h3><p>{description}</p></article>"
+        for number, title, description in pain_points
+    )
+    return f"""
+  <section class="lp-section lp-band" aria-labelledby="problem-title">
+    <div class="lp-wrap lp-problem-grid">
+      <div class="lp-sticky-copy"><span class="lp-kicker">The everyday friction</span>
+        <h2 id="problem-title">Studying with scattered materials is hard.</h2>
+        <p>Your classes have their own structure and context. Your study tools should be able to use it.</p>
+      </div>
+      <div><div class="lp-pain-grid">{cards}</div>
+        <div class="lp-converge"><span class="lp-converge-icon">{icon_layers()}</span>
+          <div><strong>One centralized academic knowledge layer</strong>
+          <small>Organized once. Available to the AI tools you choose.</small></div>
+        </div>
+      </div>
+    </div>
+  </section>"""
+
+
+def _render_stage_visual(stage: int) -> str:
+    if stage == 1:
+        rows = "".join(
+            f'<div class="lp-file-row"><span class="lp-file-type {kind}">{ext}</span>'
+            f"<span><strong>{name}</strong><small>{meta}</small></span>"
+            f'<span class="lp-file-status">{status}</span></div>'
+            for kind, ext, name, meta, status in (
+                ("", "PDF", "week-01-notes.pdf", "PDF · 2.4 MB", "Queued"),
+                ("ppt", "PPT", "lecture-03.pptx", "PPTX · 8.1 MB", "Queued"),
+                ("doc", "DOC", "reading-guide.docx", "DOCX · 430 KB", "Queued"),
+            )
+        )
+        content = f"""<div class="lp-upload-demo"><div class="lp-dropzone"><span class="lp-drop-icon">{icon_file()}</span>
+          <strong>Drop course files to add them</strong><small>Upload PDF, PowerPoint, and Word documents</small></div>{rows}</div>"""
+    elif stage == 2:
+        content = f"""<div class="lp-tree-demo"><div class="lp-tree-title">Course structure</div>
+          <div class="lp-tree-row">{icon_building()} CSET334 · Operating Systems<span class="lp-tree-tag">Subject</span></div>
+          <div class="lp-tree-row indent">{icon_layers()} Unit 02 · Process Management<span class="lp-tree-tag">Unit</span></div>
+          <div class="lp-tree-row deep">{icon_file()} Lecture 04 · Scheduling<span class="lp-tree-tag">Lecture</span></div>
+          <div class="lp-tree-row deep">{icon_file()} Slide 12 · Scheduling criteria<span class="lp-tree-tag">Slide</span></div>
+          <div class="lp-tree-row deep">{icon_file()} Tables &amp; speaker notes<span class="lp-tree-tag">Content</span></div></div>"""
+    else:
+        content = f"""<div class="lp-connect-demo"><div class="lp-tree-title">Connect an MCP client</div>
+          <div class="lp-connect-url">https://your-acadmess-host/mcp/</div>
+          <div class="lp-connect-apps"><div class="lp-connect-app">ChatGPT</div><div class="lp-connect-app">Claude</div></div>
+          <div class="lp-connected"><strong>{icon_check_circle(14)} Connected · Structured context available</strong>
+          <span>CSET334 · Process Management · Slide 12<br>Source references travel with retrieved material.</span></div></div>"""
+    return f'<div class="lp-demo-window"><div class="lp-demo-bar"><i class="lp-demo-dot"></i><i class="lp-demo-dot"></i><i class="lp-demo-dot"></i><span class="lp-demo-title">Acadmess workspace</span></div>{content}</div>'
+
+
+def _render_how_it_works() -> str:
+    stages = (
+        ("Upload", "Bring your course materials together", "Add a batch of lecture PDFs, PowerPoint slides, and Word documents. Acadmess extracts their content and prepares them for your library.", ("PDF, PPTX, and DOCX batch uploads", "Draft queue preview before publishing", "Slide images and notes stay with their source")),
+        ("Organize", "Keep the structure of your course", "Arrange material around the way you study: subject, unit, lecture, and the page or slide where a detail appears.", ("Build a clear subject and unit tree", "Keep pages, slides, tables, and speaker notes", "Preserve document versions and source context")),
+        ("Connect", "Use the AI tools you already know", "Connect compatible clients through MCP so they can retrieve relevant course context with references to its source.", ("Connect ChatGPT, Claude, and other MCP clients", "Use local STDIO or OAuth 2.1 Streamable HTTP", "Keep retrieved material tied to its source")),
+    )
+    tabs: list[str] = []
+    panels: list[str] = []
+    for idx, (title, heading, description, bullets) in enumerate(stages, start=1):
+        active = " active" if idx == 1 else ""
+        tabs.append(
+            f'<button type="button" class="lp-step-tab{active}" data-stage="{idx - 1}" '
+            f'aria-pressed="{str(idx == 1).lower()}" aria-controls="lp-stage-panel">'
+            f'<span class="lp-step-tab-number">0{idx}</span><span class="lp-step-tab-label">{title}'
+            f"<small>{('Add materials', 'Build course context', 'Use your connected AI')[idx - 1]}</small>"
+            "</span></button>"
+        )
+        hidden = "" if idx == 1 else " hidden"
+        bullet_html = "".join(
+            f"<li>{icon_check_circle(15)}<span>{bullet}</span></li>" for bullet in bullets
+        )
+        panels.append(
+            f'<div class="lp-stage-panel" data-panel="{idx - 1}"{hidden}>'
+            f'<div class="lp-stage-copy"><span class="lp-stage-step">Step 0{idx}</span>'
+            f"<h3>{heading}</h3><p>{description}</p><ul class=\"lp-stage-list\">{bullet_html}</ul></div>"
+            f'<div class="lp-stage-visual">{_render_stage_visual(idx)}</div></div>'
+        )
+    return f"""
+  <section class="lp-section" id="how-it-works" aria-labelledby="how-title">
+    <div class="lp-wrap">
+      <div class="lp-how-head"><div><span class="lp-kicker">A simple study workflow</span>
+        <h2 id="how-title">From course files to useful context.</h2>
+        <p class="lp-section-intro">Set up your academic library once. Keep it organized, then connect the tools that help you study.</p>
+      </div></div>
+      <div class="lp-timeline" id="lp-timeline">
+        <div class="lp-step-tabs" role="group" aria-label="How Acadmess works">
+          <span class="lp-step-track" aria-hidden="true"><span class="lp-step-progress" id="lp-step-progress"></span></span>
+          {''.join(tabs)}
+        </div>
+        <div class="lp-stage" id="lp-stage-panel" aria-live="polite">{''.join(panels)}</div>
+      </div>
+    </div>
+  </section>"""
+
+
+def _render_capabilities() -> str:
+    items = (
+        (icon_file(), "Document Intelligence", "Parses PDF with Docling and PyMuPDF, PowerPoint with python-pptx plus LibreOffice slide rendering and speaker notes, and DOCX."),
+        (icon_sparkles(), "Academic Knowledge Retrieval", "Combines dense pgvector search with PostgreSQL full-text and trigram search, reciprocal rank fusion, and cross-encoder reranking."),
+        (icon_link(), "Source References", "Retrieved excerpts map back to their course, document version, unit, and page or slide."),
+        (icon_building(), "MCP Integration", "Connect ChatGPT, Claude Desktop, and other MCP clients through STDIO or OAuth 2.1 Streamable HTTP."),
+        (icon_layers(), "Private Workspaces", "Use an isolated Personal Workspace or role-scoped, semester-isolated University Workspaces."),
+    )
+    cards = "".join(
+        f'<article class="lp-cap-card"><span class="lp-cap-icon">{icon}</span>'
+        f"<h3>{title}</h3><p>{description}</p></article>"
+        for icon, title, description in items
+    )
+    return f"""
+  <section class="lp-section lp-band" aria-labelledby="capabilities-title">
+    <div class="lp-wrap lp-cap-layout">
+      <div class="lp-cap-lead"><span class="lp-kicker">Built for real course material</span>
+        <h2 id="capabilities-title">A careful foundation for academic context.</h2>
+        <p>Acadmess organizes and retrieves the content your courses already contain, then makes source context available to your connected tools.</p>
+      </div>
+      <div class="lp-cap-grid">{cards}</div>
+    </div>
+  </section>"""
+
+
+def _render_for_whom() -> str:
+    return f"""
+  <section class="lp-section" id="universities" aria-labelledby="audience-title">
+    <div class="lp-wrap"><span class="lp-kicker">Made for the way you learn</span>
+      <h2 id="audience-title">A shared foundation, for students and universities.</h2>
+      <p class="lp-section-intro">Start with a personal study library or organize course materials across a university workspace.</p>
+      <div class="lp-audience-grid">
+        <article class="lp-audience-card"><span class="lp-cap-icon">{icon_book()}</span>
+          <h3>For Individual Students</h3>
+          <p>A private home for your study materials and the AI tools you choose.</p>
+          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private personal library</span></li>
+            <li>{icon_check_circle(16)}<span>Upload PDFs, PowerPoints, and Word documents</span></li>
+            <li>{icon_check_circle(16)}<span>Connect your own ChatGPT or Claude account</span></li></ul>
+          <a class="lp-button" href="/signup">Create Personal Workspace {icon_arrow_right()}</a>
+        </article>
+        <article class="lp-audience-card university"><span class="lp-cap-icon">{icon_building()}</span>
+          <h3>For Universities</h3>
+          <p>Keep course materials and access organized around your academic structure.</p>
+          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Courses and semester curriculum</span></li>
+            <li>{icon_check_circle(16)}<span>Approved instructors and student invite codes</span></li>
+            <li>{icon_check_circle(16)}<span>Centralized materials with role and semester scope</span></li></ul>
+          <div class="lp-hero-actions"><a class="lp-button lp-button-quiet" href="/login">Set Up / Sign In</a><a class="lp-button" href="#contact">Get in Touch</a></div>
+        </article>
+      </div>
+    </div>
+  </section>"""
+
+
+def _render_about() -> str:
+    return f"""
+  <section class="lp-section lp-band" id="about" aria-labelledby="about-title">
+    <div class="lp-wrap lp-about-grid">
+      <div class="lp-about-illustration" aria-hidden="true">
+        <span class="lp-about-glow"></span>
+        <div class="lp-paper back"><div class="lp-paper-top">{icon_file(15)} Lecture notes</div><div class="lp-paper-title">Course overview</div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div><div class="lp-paper-highlight"></div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div></div>
+        <div class="lp-paper front"><div class="lp-paper-top">{icon_book(15)} Study library</div><div class="lp-paper-title">Academic knowledge</div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div><div class="lp-paper-highlight"></div><div class="lp-paper-line"></div><div class="lp-paper-line short"></div></div>
+        <span class="lp-orbit-tag top">{icon_sparkles()} AI, with your course context</span>
+        <span class="lp-orbit-tag bottom">{icon_check_circle()} Your sources stay visible</span>
+      </div>
+      <div class="lp-about-copy"><span class="lp-kicker">Why Acadmess</span>
+        <h2 id="about-title">Making academic knowledge more accessible to AI.</h2>
+        <p class="lp-about-mission">Acadmess helps organize academic materials into a structured knowledge base that external AI tools can use with relevant course context and source references.</p>
+        <p>Keep the study tools you prefer. Acadmess gives them a clearer way to work with the materials, structure, and references that belong to your courses.</p>
+      </div>
+    </div>
+  </section>"""
+
+
+def _render_contribute_and_contact() -> str:
+    return f"""
+  <section class="lp-section" id="contribute" aria-labelledby="contribute-title">
+    <div class="lp-wrap lp-split-grid">
+      <article class="lp-open-card"><span class="lp-kicker">Open source</span>
+        <h2 id="contribute-title">Help make Acadmess better.</h2>
+        <p>Found a bug or have an idea to improve Acadmess? Open an issue on GitHub. Contributions and feedback are welcome.</p>
+        <div class="lp-action-links">
+          <a class="lp-action-link" href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer">{icon_github(16)} View GitHub Repository</a>
+          <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_message_square(16)} Report a Bug</a>
+          <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_sparkles(16)} Request a Feature</a>
+          <a class="lp-action-link" href="{GITHUB_CONTRIBUTING}" target="_blank" rel="noopener noreferrer">{icon_book(16)} Contributing Guide</a>
+        </div>
+      </article>
+      <article class="lp-contact-card" id="contact"><span class="lp-kicker">Contact</span>
+        <h2>Let’s build a better study workflow.</h2>
+        <p>Share a question, report a problem, or explore the project through its public GitHub channels.</p>
+        <div class="lp-contact-links">
+          <a href="{GITHUB_ISSUES}" target="_blank" rel="noopener noreferrer"><span>Contact through GitHub Issues</span>{icon_arrow_right()}</a>
+          <a href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer"><span>Explore the repository</span>{icon_arrow_right()}</a>
+        </div>
+      </article>
+    </div>
+  </section>"""
+
+
+def _render_final_cta(is_authenticated: bool) -> str:
+    href = "/app" if is_authenticated else "/signup"
+    label = "Open Your Workspace" if is_authenticated else "Create Your Workspace"
+    return f"""
+  <section class="lp-final-cta lp-band" aria-labelledby="final-cta-title">
+    <div class="lp-wrap"><div class="lp-cta-box"><div class="lp-cta-copy">
+      <h2 id="final-cta-title">Give your academic knowledge a home.</h2>
+      <p>Organize your materials and bring the context to the AI tools you use.</p>
+    </div><a class="lp-button" href="{href}">{label} {icon_arrow_right()}</a></div></div>
+  </section>"""
+
+
+def _render_footer() -> str:
+    groups = (
+        ("Product", (("Features", "#product"), ("How it works", "#how-it-works"), ("For Universities", "#universities"))),
+        ("Resources", (("About Acadmess", "#about"), ("Contact", "#contact"), ("GitHub Issues", GITHUB_ISSUES))),
+        ("Account", (("Log in", "/login"), ("Get Started", "/signup"), ("Open Dashboard", "/app"))),
+        ("Open Source", (("Repository", GITHUB_REPO), ("Report a Bug", GITHUB_NEW_ISSUE), ("Contributing Guide", GITHUB_CONTRIBUTING))),
+    )
+    columns = "".join(
+        f'<div class="lp-footer-col"><h3>{heading}</h3><ul>'
+        + "".join(f'<li><a href="{href}">{label}</a></li>' for label, href in links)
+        + "</ul></div>"
+        for heading, links in groups
+    )
+    return f"""
+  </main>
+  <footer class="lp-footer"><div class="lp-wrap">
+    <div class="lp-footer-top"><div class="lp-footer-brand"><a class="lp-brand" href="/">
+      <span class="lp-brand-mark">{icon_book()}</span><span>Acadmess</span></a>
+      <p>Your academic materials, organized for the AI tools you use.</p></div>{columns}
+    </div><div class="lp-footer-bottom"><span>&copy; Acadmess. Open source academic knowledge tools.</span>
+      <a href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer">{icon_github(15)} GitHub</a>
+    </div>
+  </div></footer>"""
+
+
+_LANDING_SCRIPT = r"""
+(() => {
+  const menuButton = document.getElementById('lp-menu-toggle');
+  const nav = document.getElementById('lp-navigation');
+  if (menuButton && nav) {
+    menuButton.addEventListener('click', () => {
+      const isOpen = menuButton.getAttribute('aria-expanded') === 'true';
+      menuButton.setAttribute('aria-expanded', String(!isOpen));
+      menuButton.setAttribute('aria-label', isOpen ? 'Open navigation menu' : 'Close navigation menu');
+      nav.classList.toggle('open', !isOpen);
+    });
+    nav.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => {
+      nav.classList.remove('open');
+      menuButton.setAttribute('aria-expanded', 'false');
+      menuButton.setAttribute('aria-label', 'Open navigation menu');
+    }));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        nav.classList.remove('open');
+        menuButton.setAttribute('aria-expanded', 'false');
+        menuButton.focus();
+      }
+    });
+  }
+
+  const timeline = document.getElementById('lp-timeline');
+  const tabs = Array.from(document.querySelectorAll('.lp-step-tab'));
+  const panels = Array.from(document.querySelectorAll('.lp-stage-panel'));
+  const progress = document.getElementById('lp-step-progress');
+  if (!timeline || tabs.length === 0 || panels.length === 0) return;
+
+  let ticking = false;
+  const showStage = (index) => {
+    tabs.forEach((tab, i) => {
+      const active = i === index;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-pressed', String(active));
+    });
+    panels.forEach((panel, i) => {
+      panel.hidden = i !== index;
+    });
+  };
+  tabs.forEach((tab, index) => tab.addEventListener('click', () => showStage(index)));
+
+  const updateFromScroll = () => {
+    ticking = false;
+    if (!progress) return;
+    const rect = timeline.getBoundingClientRect();
+    const scrollable = Math.max(1, rect.height + window.innerHeight);
+    const fraction = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / scrollable));
+    progress.style.width = `${fraction * 100}%`;
+    const index = Math.min(tabs.length - 1, Math.floor(fraction * tabs.length));
+    showStage(index);
+  };
+  const onScroll = () => {
+    if (!ticking) {
+      window.requestAnimationFrame(updateFromScroll);
+      ticking = true;
+    }
+  };
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) onScroll();
+    }, { rootMargin: '0px 0px -10% 0px' });
+    observer.observe(timeline);
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
+  onScroll();
+})();
+"""
+
+
+def _render_landing_page(is_authenticated: bool) -> str:
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
+        '<meta name="viewport" content="width=device-width, initial-scale=1" />'
+        '<meta name="description" content="Organize your academic materials and connect them to ChatGPT, Claude, and other MCP clients with course context and source references." />'
+        '<meta name="theme-color" content="#ffffff" />'
+        '<title>Acadmess — Your study materials. Every AI. One knowledge base.</title>'
+        f"<style>{LANDING_STYLES}</style></head><body>"
+        + _render_navbar(is_authenticated)
+        + _render_hero(is_authenticated)
+        + _render_problem()
+        + _render_how_it_works()
+        + _render_capabilities()
+        + _render_for_whom()
+        + _render_about()
+        + _render_contribute_and_contact()
+        + _render_final_cta(is_authenticated)
+        + _render_footer()
+        + f"<script>{_LANDING_SCRIPT}</script></body></html>"
+    )
+
+
+@router.get("/", response_class=HTMLResponse)
+def landing_page(request: Request) -> HTMLResponse:
+    """Render the public landing page without resolving portal or workspace data."""
+    settings = request.app.state.container.settings
+    cookie_token = request.cookies.get(ADMIN_COOKIE_NAME)
+    is_authenticated = not settings.org_mode or bool(
+        cookie_token and verify_admin_session_token(cookie_token, settings.session_secret)
+    )
+    return HTMLResponse(content=_render_landing_page(is_authenticated))
+
+
+@router.get("/ui", include_in_schema=False)
+@router.get("/dashboard", include_in_schema=False)
+def legacy_dashboard_redirect() -> RedirectResponse:
+    return RedirectResponse(url="/app", status_code=302)

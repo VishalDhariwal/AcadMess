@@ -233,7 +233,7 @@ def test_health_courses_and_inspector_ui(tmp_path: Path) -> None:
         assert outline["units"][0]["documents"][0]["title"] == "Lecture 1 - Tokenization"
 
         # Dashboard and Slide Inspector HTML pages render cleanly
-        dash_resp = client.get("/")
+        dash_resp = client.get("/app")
         assert dash_resp.status_code == 200
         assert "Lecture 1 - Tokenization" in dash_resp.text
 

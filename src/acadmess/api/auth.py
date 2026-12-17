@@ -26,7 +26,8 @@ class BearerAuthMiddleware:
         if not self.token:
             return False
         if (
-            path == "/healthz"
+            path in {"/", "/healthz", "/ui", "/dashboard"}
+            or path == "/app"
             or path in {"/login", "/signup", "/logout"}
             or path.startswith("/portal/")
             or path.startswith("/admin/")

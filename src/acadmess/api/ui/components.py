@@ -71,7 +71,7 @@ def render_sidebar(
 
     primary_nav = "".join(
         [
-            _nav_link("/", icon_home(), "Dashboard", "dashboard", active_nav),
+            _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
             _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
             _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
             _nav_link("/ui/connect", icon_link(), "LLM Connection", "connect", active_nav),
@@ -124,7 +124,7 @@ def render_sidebar(
     return f"""
 <aside class="sidebar" id="app-sidebar">
   <div>
-    <a class="brand-row" href="/">
+    <a class="brand-row" href="/app">
       <span class="brand-mark">{icon_book(18)}</span>
       <span>Acadmess</span>
     </a>
@@ -844,7 +844,7 @@ if (modalJoinForm) {{
       headers: {{'Content-Type': 'application/json'}},
       body: JSON.stringify({{ code: fd.get('code') }})
     }});
-    if (res.ok) {{ window.location.href = '/'; }}
+    if (res.ok) {{ window.location.href = '/app'; }}
     else {{
       st.classList.add('err');
       st.textContent = await res.text();

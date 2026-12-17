@@ -57,7 +57,7 @@ def test_personal_saas_ui_routes_quota_and_draft_default(tmp_path: Path) -> None
     )
     assert up_resp.status_code == 201
 
-    dash = alice_c.get("/")
+    dash = alice_c.get("/app")
     assert dash.status_code == 200
     assert "Welcome back, Alice" in dash.text
     assert "CSET334 &mdash; Application Of AI" in dash.text
