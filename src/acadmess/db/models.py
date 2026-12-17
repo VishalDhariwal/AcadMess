@@ -51,6 +51,12 @@ class Workspace(TimestampMixin, Base):
     max_pages: Mapped[int] = mapped_column(
         Integer, default=1000, server_default=text("1000"), nullable=False
     )
+    reserved_storage_bytes: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default=text("0"), nullable=False
+    )
+    reserved_document_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
@@ -126,6 +132,16 @@ class WorkspaceInviteCode(TimestampMixin, Base):
     )
 
     workspace: Mapped["Workspace"] = relationship(back_populates="invite_codes")
+
+
+class RateLimitBucket(Base):
+    """Shared fixed-window counters used to throttle sensitive requests."""
+
+    __tablename__ = "rate_limit_buckets"
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class WorkspaceJoinRequest(TimestampMixin, Base):

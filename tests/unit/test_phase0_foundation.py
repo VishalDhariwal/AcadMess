@@ -43,7 +43,7 @@ def test_local_storage_roundtrip_and_traversal_guard(tmp_path: Path) -> None:
 
 def test_deterministic_storage_keys() -> None:
     assert document_source_key("s1", "d1", "/tmp/lec01.pptx") == (
-        "subjects/s1/docs/d1/source/lec01.pptx"
+        "subjects/s1/docs/d1/source/source.pptx"
     )
     assert asset_image_key("s1", "d1", 12, 2) == (
         "subjects/s1/docs/d1/assets/page_0012_asset_002.png"

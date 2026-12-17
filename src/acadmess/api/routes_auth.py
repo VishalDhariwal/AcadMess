@@ -8,7 +8,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -20,6 +20,7 @@ from acadmess.api.deps import (
     PortalContext,
     resolve_portal_context,
 )
+from acadmess.api.rate_limits import enforce_account_limit
 from acadmess.api.ui.icons import brand_logo_data_uri, icon_brand_logo
 from acadmess.auth.admin_sessions import (
     ADMIN_COOKIE_NAME,
@@ -44,8 +45,15 @@ def _safe_next_url(next_url: str | None) -> str:
     if not next_url:
         return "/app"
     cleaned = next_url.strip()
-    if cleaned.startswith("/") and not cleaned.startswith("//"):
-        return cleaned
+    if (
+        cleaned.startswith("/")
+        and not cleaned.startswith("//")
+        and "\\" not in cleaned
+        and not any(ord(char) < 32 or ord(char) == 127 for char in cleaned)
+    ):
+        parsed = urlsplit(cleaned)
+        if not parsed.scheme and not parsed.netloc:
+            return cleaned
     return "/app"
 
 
@@ -70,9 +78,7 @@ def _render_auth_shell(
     error: str | None = None,
     tagline: str = "Your academic knowledge, everywhere.",
 ) -> str:
-    err_html = (
-        f'<div class="err-box" role="alert">{html.escape(error)}</div>' if error else ""
-    )
+    err_html = f'<div class="err-box" role="alert">{html.escape(error)}</div>' if error else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -374,11 +380,13 @@ def portal_login_page(next: str = Query(default="/app")) -> HTMLResponse:
 
 @router.post("/login", response_model=None)
 def portal_login_submit(
+    request: Request,
     container: ContainerDep,
     email: Annotated[str, Form(...)],
     password: Annotated[str, Form(...)],
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     try:
         with container.session_provider() as session:
@@ -423,6 +431,7 @@ def portal_signup_page(
 
 @router.post("/signup", response_model=None)
 def portal_signup_submit(
+    request: Request,
     container: ContainerDep,
     full_name: Annotated[str, Form(...)],
     email: Annotated[str, Form(...)],
@@ -430,6 +439,7 @@ def portal_signup_submit(
     invite_code: Annotated[str, Form()] = "",
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     cleaned_code = invite_code.strip()
     if len(password) < 8:
@@ -506,7 +516,10 @@ def portal_signup_submit(
                     if "already exists" in str(exc).lower()
                     else status.HTTP_400_BAD_REQUEST
                 )
-                raise _AuthFormError(str(exc), code_status) from exc
+                error_message = str(exc)
+                if cleaned_code and code_status != status.HTTP_409_CONFLICT:
+                    error_message = "Invite code is invalid or unavailable."
+                raise _AuthFormError(error_message, code_status) from exc
 
             token = create_admin_session_token(
                 user_id=user.id,
@@ -554,9 +567,7 @@ def _resolve_join_invite(container: ContainerDep, code: str) -> tuple[str | None
     if not cleaned:
         return None, "Invite code is missing."
     with container.session_provider() as session:
-        grp_inv = session.scalar(
-            select(StudyGroupInvite).where(StudyGroupInvite.code == cleaned)
-        )
+        grp_inv = session.scalar(select(StudyGroupInvite).where(StudyGroupInvite.code == cleaned))
         if grp_inv is not None:
             if not grp_inv.is_active:
                 return None, "Invite code is invalid or inactive."
@@ -573,9 +584,7 @@ def _resolve_join_invite(container: ContainerDep, code: str) -> tuple[str | None
                 return None, "Target study group is inactive."
             return grp.name, None
 
-        inv = session.scalar(
-            select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned)
-        )
+        inv = session.scalar(select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned))
         if inv is None or not inv.is_active:
             return None, "Invite code is invalid or inactive."
         now = datetime.now(UTC)
@@ -605,9 +614,7 @@ def portal_join_page(
     ws_name, err = _resolve_join_invite(container, cleaned)
     cookie = request.cookies.get(ADMIN_COOKIE_NAME)
     claims = (
-        verify_admin_session_token(cookie, container.settings.session_secret)
-        if cookie
-        else None
+        verify_admin_session_token(cookie, container.settings.session_secret) if cookie else None
     )
 
     if err or ws_name is None:
@@ -616,7 +623,7 @@ def portal_join_page(
                 page_title="Join Workspace",
                 heading="Invite Link Unavailable",
                 subtitle="This invite link cannot be used right now.",
-                error=err or "Invalid invite code.",
+                error="Invite code is invalid or unavailable.",
                 form_html=(
                     '<a href="/app" style="color:var(--accent);font-weight:600;">'
                     "Go to Dashboard</a>"
@@ -645,7 +652,7 @@ def portal_join_page(
     next_join = quote(f"/join?code={cleaned}", safe="")
     form_html = f"""
 <div style="display:flex;flex-direction:column;gap:10px;">
-  <a href="/signup?code={quote(cleaned, safe='')}"
+  <a href="/signup?code={quote(cleaned, safe="")}"
     style="display:block;text-align:center;padding:10px;border-radius:8px;
            background:var(--accent);color:#fff;font-weight:600;text-decoration:none;">
     Create Free Account &amp; Join
@@ -676,6 +683,15 @@ def portal_join_submit(
     code: Annotated[str, Form(...)],
 ) -> HTMLResponse | RedirectResponse:
     ctx = resolve_portal_context(request, container)
+    enforce_account_limit(
+        request,
+        "invite",
+        str(ctx.user.id)
+        if ctx.user is not None
+        else request.client.host
+        if request.client
+        else "unknown",
+    )
     if ctx.user is None:
         return RedirectResponse(
             url=f"/login?next={quote(f'/join?code={code.strip()}', safe='')}",
@@ -689,27 +705,21 @@ def portal_join_submit(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
         try:
             grp_inv = session.scalar(
-                select(StudyGroupInvite).where(
-                    StudyGroupInvite.code == code.strip().upper()
-                )
+                select(StudyGroupInvite).where(StudyGroupInvite.code == code.strip().upper())
             )
             if grp_inv is not None:
-                grp, _gm = container.group_service.join_by_code(
-                    session, code=code, user=user
-                )
+                grp, _gm = container.group_service.join_by_code(session, code=code, user=user)
                 redirect_url = f"/ui/groups/{grp.id}"
             else:
-                mem = container.workspace_service.redeem_invite_code(
-                    session, code=code, user=user
-                )
+                mem = container.workspace_service.redeem_invite_code(session, code=code, user=user)
                 target_ws_id = mem.workspace_id
-        except ValueError as exc:
+        except ValueError:
             return HTMLResponse(
                 content=_render_auth_shell(
                     page_title="Join Workspace",
                     heading="Could not join workspace",
                     subtitle="Check the invite code and try again.",
-                    error=str(exc),
+                    error="Invite code is invalid or unavailable.",
                     form_html='<a href="/app">Return to dashboard</a>',
                     footer_html="",
                 ),
@@ -768,11 +778,13 @@ def admin_login_page(next: str = Query(default="/app")) -> HTMLResponse:
 
 @router.post("/admin/login", response_model=None)
 def admin_login_submit(
+    request: Request,
     container: ContainerDep,
     email: Annotated[str, Form(...)],
     password: Annotated[str, Form(...)],
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     with container.session_provider() as session:
         user = container.user_service.authenticate(session, email=email, password=password)

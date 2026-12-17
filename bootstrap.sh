@@ -79,6 +79,25 @@ env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 }
 
+ensure_local_db_password() {
+  local password
+  password="$(read_env_value POSTGRES_PASSWORD "")"
+  if [[ -z "$password" || "$password" == "CHANGE_ME" || "$password" == "replace-me" ]]; then
+    local existing_volume
+    existing_volume="$(docker volume ls -q --filter label=com.docker.compose.volume=acadmess_pgdata 2>/dev/null || true)"
+    if [[ -n "$existing_volume" ]]; then
+      die "An existing PostgreSQL volume was found but POSTGRES_PASSWORD is unset. Set it to the current database password; bootstrap will not reset a persistent database."
+    fi
+    password="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    set_env_value POSTGRES_PASSWORD "$password"
+    log "Generated a local PostgreSQL password in .env"
+  fi
+}
+
+compose() {
+  docker compose -f docker-compose.yml -f docker-compose.dev.yml "$@"
+}
+
 resolve_ngrok_token() {
   if [[ -n "${NGROK_AUTHTOKEN:-}" ]]; then
     return 0
@@ -146,9 +165,12 @@ PY
 }
 
 wait_for_postgres() {
+  local user db
+  user="$(read_env_value POSTGRES_USER acadmess)"
+  db="$(read_env_value POSTGRES_DB acadmess)"
   log "Waiting for PostgreSQL..."
   for _ in $(seq 1 30); do
-    if docker exec acadmess-postgres pg_isready -U acadmess -d acadmess >/dev/null 2>&1; then
+    if docker exec acadmess-postgres pg_isready -U "$user" -d "$db" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -230,27 +252,30 @@ cmd_up() {
   esac
 
   ensure_env_file
+  ensure_local_db_password
+  export ACADMESS_UID="${ACADMESS_UID:-$(id -u)}"
+  export ACADMESS_GID="${ACADMESS_GID:-$(id -g)}"
   stop_local_app
 
   # If port 8080 is held by a stray manually started acadmess/ngrok-related server, warn clearly.
   if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then
     if docker ps --format '{{.Names}}' | grep -qx 'acadmess-app'; then
-      docker compose --profile app stop acadmess >/dev/null
+      compose --profile app stop acadmess acadmess-worker >/dev/null
     else
       die "Port 8080 is already in use by another process. Stop it (lsof -i :8080) and retry."
     fi
   fi
 
   if [[ "$mode" == "docker" ]]; then
-    docker compose up -d postgres
+    compose up -d postgres
   else
-    docker compose up -d postgres libreoffice
+    compose up -d postgres libreoffice
   fi
   wait_for_postgres
 
   local public_url="http://127.0.0.1:8080"
   if [[ "$tunnel_mode" == "ngrok" ]]; then
-    docker compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
+    compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
     resolve_ngrok_token
     if [[ "$mode" == "docker" ]]; then
       export ACADMESS_NGROK_TARGET="acadmess:8080"
@@ -258,7 +283,7 @@ cmd_up() {
       export ACADMESS_NGROK_TARGET="host.docker.internal:8080"
     fi
     log "Starting ngrok tunnel container..."
-    docker compose --profile tunnel up -d ngrok
+    compose --profile tunnel up -d ngrok
     local detected=""
     for _ in $(seq 1 25); do
       if detected="$(fetch_ngrok_url 2>/dev/null)"; then
@@ -269,7 +294,7 @@ cmd_up() {
     [[ -n "$detected" ]] || die "Could not obtain public HTTPS URL from ngrok (127.0.0.1:4040)."
     public_url="$detected"
   elif [[ "$tunnel_mode" == "cloudflare-named" ]]; then
-    docker compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
+    compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
     resolve_cloudflare_token
     public_url="$(read_env_value ACADMESS_PUBLIC_BASE_URL "")"
     if [[ -z "$public_url" || "$public_url" == http://127.0.0.1* || "$public_url" == http://localhost* ]]; then
@@ -277,23 +302,33 @@ cmd_up() {
     fi
     public_url="${public_url%/}"
     log "Starting Cloudflare Named Tunnel container for $public_url..."
-    docker compose --profile cloudflare up -d cloudflared
+    compose --profile cloudflare up -d cloudflared
   else
-    docker compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
-    docker compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
+    compose --profile tunnel stop ngrok >/dev/null 2>&1 || true
+    compose --profile cloudflare stop cloudflared >/dev/null 2>&1 || true
   fi
 
   set_env_value "ACADMESS_PUBLIC_BASE_URL" "$public_url"
   log "ACADMESS_PUBLIC_BASE_URL set to $public_url"
 
+  if [[ "$tunnel_mode" != "none" && "$(read_env_value ACADMESS_DEV_OWNER_MODE false)" == "true" ]]; then
+    die "ACADMESS_DEV_OWNER_MODE cannot be enabled with a public tunnel. Disable it before exposing Acadmess."
+  fi
+
   if [[ "$mode" == "docker" ]]; then
     if [[ "$build_app" == "true" ]]; then
-      docker compose --profile app up -d --build acadmess
+      compose --profile app up -d --build acadmess acadmess-worker
     else
-      docker compose --profile app up -d acadmess
+      compose --profile app up -d acadmess acadmess-worker
     fi
     wait_for_http "http://127.0.0.1:8080/healthz" "Acadmess container"
   else
+    local db_user db_password db_name db_port
+    db_user="$(read_env_value POSTGRES_USER acadmess)"
+    db_password="$(read_env_value POSTGRES_PASSWORD "")"
+    db_name="$(read_env_value POSTGRES_DB acadmess)"
+    db_port="$(read_env_value POSTGRES_PORT 5433)"
+    export ACADMESS_DATABASE_URL="postgresql+psycopg://${db_user}:${db_password}@127.0.0.1:${db_port}/${db_name}"
     log "Applying database migrations..."
     uv run alembic upgrade head
     local bind_host="127.0.0.1"
@@ -331,7 +366,7 @@ cmd_up() {
 cmd_down() {
   stop_local_app
   log "Stopping Docker containers..."
-  docker compose --profile tunnel --profile cloudflare --profile app down
+  compose --profile tunnel --profile cloudflare --profile app down
   log "All Acadmess services stopped."
 }
 
@@ -343,7 +378,7 @@ cmd_restart() {
 cmd_status() {
   ensure_env_file
   printf '=== Docker Services ===\n'
-  docker compose --profile tunnel --profile cloudflare --profile app ps
+  compose --profile tunnel --profile cloudflare --profile app ps
   printf '\n=== Local App Process ===\n'
   if is_local_app_running; then
     printf 'Running natively (PID %s)\n' "$(cat "$PID_FILE")"
@@ -374,11 +409,11 @@ cmd_logs() {
       if is_local_app_running && [[ -f "$LOG_FILE" ]]; then
         tail -n 100 -f "$LOG_FILE"
       else
-        docker compose --profile app logs -f acadmess
+        compose --profile app logs -f acadmess acadmess-worker
       fi
       ;;
     postgres|libreoffice|ngrok|cloudflared)
-      docker compose --profile tunnel --profile cloudflare logs -f "$target"
+      compose --profile tunnel --profile cloudflare logs -f "$target"
       ;;
     *)
       die "Unknown log target '$target'. Use: app | postgres | libreoffice | ngrok | cloudflared"

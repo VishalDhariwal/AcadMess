@@ -21,9 +21,7 @@ from acadmess.ingestion.models import (
 )
 from acadmess.ingestion.renderer import DocumentRenderer, RenderError
 
-PPTX_MIME_TYPE = (
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-)
+PPTX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 
 def _iter_shapes_in_reading_order(shapes: Any) -> list[BaseShape]:
@@ -80,8 +78,9 @@ def _slide_has_office_math(slide: Any) -> bool:
 class PptxParser:
     """Parses .pptx decks natively via python-pptx and renders slides via LibreOffice."""
 
-    def __init__(self, renderer: DocumentRenderer | None = None) -> None:
+    def __init__(self, renderer: DocumentRenderer | None = None, *, max_pages: int = 1000) -> None:
         self.renderer = renderer
+        self.max_pages = max_pages
 
     def parse(
         self,
@@ -92,6 +91,8 @@ class PptxParser:
         strict_render: bool = False,
     ) -> ExtractedDocument:
         prs = Presentation(str(file_path))
+        if len(prs.slides) > self.max_pages:
+            raise ValueError(f"Presentation exceeds the {self.max_pages}-slide processing limit.")
         slide_width = int(prs.slide_width or 1)
         slide_height = int(prs.slide_height or 1)
 

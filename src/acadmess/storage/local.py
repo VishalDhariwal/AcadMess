@@ -1,6 +1,7 @@
 """Local filesystem implementation of StorageBackend."""
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -35,6 +36,26 @@ class LocalFilesystemStorage:
                 os.unlink(tmp_name)
             raise
         return key
+
+    def save_file(self, key: str, source: Path) -> str:
+        target = self.resolve_path(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".tmp_")
+        try:
+            with source.open("rb") as input_file, os.fdopen(fd, "wb") as output_file:
+                shutil.copyfileobj(input_file, output_file, length=256 * 1024)
+            os.replace(tmp_name, target)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+        return key
+
+    def copy_to_path(self, key: str, destination: Path) -> None:
+        source = self.resolve_path(key)
+        if not source.is_file():
+            raise FileNotFoundError(f"Object not found for key: {key!r}")
+        shutil.copyfile(source, destination)
 
     def read_bytes(self, key: str) -> bytes:
         """Read bytes from ``key``."""

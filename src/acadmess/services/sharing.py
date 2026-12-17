@@ -1,6 +1,8 @@
 """Clone already-indexed Personal Workspace documents into a Study Group workspace."""
 
+import tempfile
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -66,7 +68,7 @@ def share_personal_document_to_group(
     if target_ws is None or target_ws.kind != "group" or not target_ws.is_active:
         raise ValueError("Target Study Group workspace not found.")
 
-    workspace_service.check_upload_quota(
+    workspace_service.reserve_upload_quota(
         session, target_ws.id, incoming_bytes=source_doc.file_size_bytes or 0
     )
     workspace_service.check_page_quota(
@@ -105,7 +107,7 @@ def share_personal_document_to_group(
         workspace_id=ws_key,
     )
     if storage.exists(source_doc.source_storage_key):
-        storage.save_bytes(new_src_key, storage.read_bytes(source_doc.source_storage_key))
+        _copy_storage_object(storage, source_doc.source_storage_key, new_src_key)
 
     cloned_doc = Document(
         id=new_doc_id,
@@ -132,6 +134,11 @@ def share_personal_document_to_group(
     )
     session.add(cloned_doc)
     session.flush()
+    workspace_service.release_upload_reservation(
+        session,
+        target_ws.id,
+        reserved_bytes=source_doc.file_size_bytes or 0,
+    )
 
     for page in source_doc.pages:
         new_page_img = None
@@ -240,3 +247,11 @@ def share_personal_document_to_group(
 
     session.flush()
     return cloned_doc
+
+
+def _copy_storage_object(storage: StorageBackend, source_key: str, target_key: str) -> None:
+    """Copy stored content through a bounded temporary file rather than a Python bytes value."""
+    with tempfile.TemporaryDirectory(prefix="acadmess_share_copy_") as tmp_dir:
+        staged = Path(tmp_dir) / "shared-object"
+        storage.copy_to_path(source_key, staged)
+        storage.save_file(target_key, staged)

@@ -1,6 +1,5 @@
 """Dedicated Subject Detail view (/ui/subjects/{subject_id}) showing units and materials."""
 
-import json
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
@@ -13,6 +12,7 @@ from acadmess.api.ui.components import esc, render_app_shell
 from acadmess.api.ui.data import PortalSnapshot, is_doc_published, load_portal_snapshot
 from acadmess.api.ui.icons import icon_book, icon_layers, icon_plus, icon_upload
 from acadmess.api.ui.pages_portal import _MATERIALS_FILTER_JS, _render_materials_card
+from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import CourseUnit, Document, Subject
 
 router = APIRouter(tags=["subject-ui"])
@@ -103,7 +103,7 @@ def subject_detail_page(
             publish_label = (
                 "Publish to ChatGPT" if publish_target else "Unpublish from ChatGPT"
             )
-            doc_ids = esc(json.dumps([str(doc.id) for doc in latest_docs]))
+            doc_ids = esc(json_for_html_script([str(doc.id) for doc in latest_docs]))
             actions.append(
                 f'<button type="button" class="btn btn-outline" '
                 f'data-document-ids="{doc_ids}" '
@@ -226,8 +226,8 @@ document.getElementById('subject-unit-form')?.addEventListener('submit', async (
   e.preventDefault();
   const st = document.getElementById('unit-modal-status');
   const fd = new FormData(e.target);
-  const url = '/api/subjects/' + encodeURIComponent({json.dumps(subj.code)})
-    + '/units?university=' + encodeURIComponent({json.dumps(subj.university)});
+  const url = '/api/subjects/' + encodeURIComponent({json_for_html_script(subj.code)})
+    + '/units?university=' + encodeURIComponent({json_for_html_script(subj.university)});
   const res = await fetch(url, {{
     method: 'POST',
     headers: {{'Content-Type': 'application/json'}},

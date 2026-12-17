@@ -1,6 +1,7 @@
 """Document rendering via headless LibreOffice (Docker) and PyMuPDF."""
 
 import io
+import resource
 import shutil
 import subprocess
 import uuid
@@ -99,7 +100,7 @@ class LibreOfficeRenderer:
                 container_input,
             ]
 
-        local_dir = (self.settings.render_tmp_dir.resolve() / job_dir_name)
+        local_dir = self.settings.render_tmp_dir.resolve() / job_dir_name
         return [
             "soffice",
             "--headless",
@@ -126,13 +127,24 @@ class LibreOfficeRenderer:
         shutil.copy2(source_path, staged_input)
         cmd = self.build_command(job_dir_name, source_path.name)
 
+        def apply_process_limits() -> None:
+            resource.setrlimit(
+                resource.RLIMIT_CPU,
+                (self.settings.renderer_cpu_seconds, self.settings.renderer_cpu_seconds + 5),
+            )
+            memory_bytes = self.settings.renderer_memory_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
+
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=120,
+                timeout=self.settings.renderer_timeout_seconds,
                 check=False,
+                preexec_fn=apply_process_limits
+                if self.settings.libreoffice_mode == "local"
+                else None,
             )
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout).strip()

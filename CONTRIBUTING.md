@@ -26,9 +26,9 @@ cp .env.example .env
 uv sync --extra dev
 ```
 
-To test against live PostgreSQL + LibreOffice:
+To test against live PostgreSQL + LibreOffice, first set a local database password. `bootstrap.sh up --no-tunnel` can generate it automatically; otherwise set `POSTGRES_PASSWORD` in `.env` and use the local-only Compose overlay:
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile database up -d --build postgres libreoffice
 uv run alembic upgrade head
 uv run acadmess db check
 ```

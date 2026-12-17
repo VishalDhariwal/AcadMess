@@ -107,7 +107,7 @@ class PortalContext:
     memberships: list[tuple[Workspace, WorkspaceMembership]] = field(default_factory=list)
     active_workspace: Workspace | None = None
     active_membership: WorkspaceMembership | None = None
-    role: str = "admin"
+    role: str = "anonymous"
     allowed_subject_ids: set[uuid.UUID] | None = None
 
     @property
@@ -214,7 +214,7 @@ def resolve_portal_context(request: Request, container: ApiContainer) -> PortalC
     """Resolve authenticated user, active workspace, role, and allowed subjects."""
     cfg = container.settings
 
-    # Static Bearer token remains unrestricted admin for automated CLI/admin scripts
+    # Static Bearer token is an explicit, deployment-configured admin credential.
     auth_header = request.headers.get("authorization", "")
     scheme, _, provided = auth_header.partition(" ")
     if (
@@ -226,7 +226,7 @@ def resolve_portal_context(request: Request, container: ApiContainer) -> PortalC
         return PortalContext(container=container, role="admin", allowed_subject_ids=None)
 
     cookie_token = request.cookies.get(ADMIN_COOKIE_NAME)
-    if not cfg.org_mode and not cookie_token:
+    if not cookie_token and cfg.dev_owner_mode and cfg.env_mode == "dev":
         return PortalContext(container=container, role="admin", allowed_subject_ids=None)
 
     if not cookie_token:
@@ -305,12 +305,20 @@ def require_portal_ui(request: Request, container: ContainerDep) -> PortalContex
 
 
 def _check_admin_request(request: Request, container: ApiContainer) -> None:
-    """Validate admin access when org_mode is enabled."""
+    """Require a verified administrator account or explicit development owner mode."""
     ctx = resolve_portal_context(request, container)
-    if container.settings.org_mode and ctx.role not in {"admin", "owner", "teacher"}:
+    if (
+        ctx.user is None
+        and container.settings.dev_owner_mode
+        and container.settings.env_mode == "dev"
+    ):
+        return
+    if ctx.user is None and ctx.role == "admin" and container.settings.api_bearer_token:
+        return
+    if ctx.user is None or ctx.user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Instructor or admin privileges required.",
+            detail="Administrator privileges required.",
         )
 
 

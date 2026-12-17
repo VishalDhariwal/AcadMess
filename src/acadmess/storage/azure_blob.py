@@ -62,6 +62,17 @@ class AzureBlobStorage:
         blob.upload_blob(data, overwrite=True)
         return key
 
+    def save_file(self, key: str, source: Path) -> str:
+        blob = self._container.get_blob_client(self._blob_name(key))
+        with source.open("rb") as stream:
+            blob.upload_blob(stream, overwrite=True)
+        return key
+
+    def copy_to_path(self, key: str, destination: Path) -> None:
+        blob = self._container.get_blob_client(self._blob_name(key))
+        with destination.open("wb") as stream:
+            blob.download_blob().readinto(stream)
+
     def read_bytes(self, key: str) -> bytes:
         blob = self._container.get_blob_client(self._blob_name(key))
         try:

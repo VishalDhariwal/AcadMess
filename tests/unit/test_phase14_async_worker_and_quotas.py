@@ -209,6 +209,8 @@ def _build_async_env(
     )
     cfg = Settings(
         org_mode=False,
+        dev_owner_mode=True,
+        public_base_url="http://127.0.0.1:8080",
         storage_root=tmp_path / "storage",
         max_upload_mb=max_upload_mb,
         ingestion_workers=1,
@@ -291,12 +293,9 @@ def test_async_worker_records_failure_cleanly(tmp_path: Path) -> None:
             data={"subject_code": "CS101", "university": "Personal Test", "async_mode": "true"},
             files={"file": ("bad.pdf", b"%PDF-broken", "application/pdf")},
         )
-        assert up.status_code == 202
-        done = _poll_job(client, up.json()["job_id"])
-        assert done["status"] == "failed"
-        assert "corrupt PDF stream" in (done["error_message"] or "")
-        assert state["docs"][0].ingestion_status == "failed"
-        assert state["docs"][0].is_published is False
+        assert up.status_code == 415
+        assert "malformed" in up.json()["detail"].lower()
+        assert state["docs"] == []
 
 
 def test_upload_enforces_max_size_and_workspace_quota(tmp_path: Path) -> None:

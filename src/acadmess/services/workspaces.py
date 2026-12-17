@@ -148,9 +148,7 @@ class WorkspaceService:
             return session.scalar(select(Workspace).where(Workspace.name == name.strip()))
         return None
 
-    def list_workspaces(
-        self, session: Session, *, kind: str | None = None
-    ) -> list[Workspace]:
+    def list_workspaces(self, session: Session, *, kind: str | None = None) -> list[Workspace]:
         stmt = select(Workspace).order_by(Workspace.kind, Workspace.name)
         if kind:
             stmt = stmt.where(Workspace.kind == kind)
@@ -315,7 +313,7 @@ class WorkspaceService:
         raw_code = (
             code.strip().upper()
             if code
-            else f"{ws.slug[:6].upper()}-S{semester}-{secrets.token_hex(3).upper()}"
+            else f"{ws.slug[:6].upper()}-S{semester}-{secrets.token_hex(16).upper()}"
         )
         expires_at = (
             datetime.now(UTC) + timedelta(days=expires_in_days)
@@ -366,9 +364,7 @@ class WorkspaceService:
             )
         )
         if existing_owned >= cfg.max_groups_per_user:
-            raise ValueError(
-                f"You can create up to {cfg.max_groups_per_user} active study groups."
-            )
+            raise ValueError(f"You can create up to {cfg.max_groups_per_user} active study groups.")
         ws = self.create_workspace(
             session,
             name=cleaned,
@@ -437,7 +433,7 @@ class WorkspaceService:
 
         cfg = settings or get_settings()
         ttl_hours = max(1, cfg.group_invite_ttl_hours)
-        raw_code = f"GRP-{secrets.token_hex(4).upper()}"
+        raw_code = f"GRP-{secrets.token_hex(16).upper()}"
         invite = WorkspaceInviteCode(
             workspace_id=ws.id,
             code=raw_code,
@@ -530,8 +526,7 @@ class WorkspaceService:
         groups = groups[:limit]
 
         user_memberships = {
-            ws.id: mem
-            for ws, mem in self.list_user_workspaces(session, user_id, active_only=True)
+            ws.id: mem for ws, mem in self.list_user_workspaces(session, user_id, active_only=True)
         }
         pending_ws_ids = {
             r.workspace_id
@@ -555,11 +550,7 @@ class WorkspaceService:
                 )
             )
             s_count = len(
-                list(
-                    session.scalars(
-                        select(Subject).where(Subject.workspace_id == g.id)
-                    ).all()
-                )
+                list(session.scalars(select(Subject).where(Subject.workspace_id == g.id)).all())
             )
             out.append(
                 {
@@ -680,7 +671,7 @@ class WorkspaceService:
         """Validate a university student or 24h group invite code and join the workspace."""
         cleaned = code.strip().upper()
         invite = session.scalar(
-            select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned)
+            select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned).with_for_update()
         )
         if invite is None or not invite.is_active:
             raise ValueError("Invite code is invalid or inactive.")
@@ -783,8 +774,8 @@ class WorkspaceService:
             else cfg.default_university_max_pages
         )
         return QuotaUsage(
-            used_bytes=int(row[0] or 0),
-            used_documents=int(row[1] or 0),
+            used_bytes=int(row[0] or 0) + int(ws.reserved_storage_bytes or 0),
+            used_documents=int(row[1] or 0) + int(ws.reserved_document_count or 0),
             used_pages=int(row[2] or 0),
             max_storage_bytes=int(
                 default_bytes if ws.max_storage_bytes is None else ws.max_storage_bytes
@@ -805,9 +796,7 @@ class WorkspaceService:
         cfg = settings or get_settings()
         max_file_bytes = cfg.max_upload_mb * 1024 * 1024
         if incoming_bytes > max_file_bytes:
-            raise QuotaExceededError(
-                f"File exceeds max upload size of {cfg.max_upload_mb} MB."
-            )
+            raise QuotaExceededError(f"File exceeds max upload size of {cfg.max_upload_mb} MB.")
 
         usage = self.get_quota_usage(session, workspace_id)
         if usage.max_documents > 0 and usage.used_documents + 1 > usage.max_documents:
@@ -818,14 +807,61 @@ class WorkspaceService:
             usage.max_storage_bytes > 0
             and usage.used_bytes + incoming_bytes > usage.max_storage_bytes
         ):
-            raise QuotaExceededError(
-                f"Workspace storage limit exceeded ({usage.max_mb} MB max)."
-            )
+            raise QuotaExceededError(f"Workspace storage limit exceeded ({usage.max_mb} MB max).")
         if usage.max_pages > 0 and usage.used_pages >= usage.max_pages:
-            raise QuotaExceededError(
-                f"Workspace page limit reached ({usage.max_pages} pages)."
-            )
+            raise QuotaExceededError(f"Workspace page limit reached ({usage.max_pages} pages).")
         return usage
+
+    def reserve_upload_quota(
+        self,
+        session: Session,
+        workspace_id: uuid.UUID,
+        *,
+        incoming_bytes: int,
+        settings: Settings | None = None,
+    ) -> QuotaUsage:
+        """Atomically reserve workspace document and storage quota before accepting a file."""
+        usage = self.check_upload_quota(
+            session, workspace_id, incoming_bytes=incoming_bytes, settings=settings
+        )
+        workspace = session.scalar(
+            select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+        )
+        if workspace is None:
+            raise QuotaExceededError("Workspace is unavailable.")
+        # Recheck after acquiring the row lock: another upload may have reserved quota.
+        usage = self.get_quota_usage(session, workspace_id)
+        if (
+            usage.max_storage_bytes > 0
+            and usage.used_bytes + incoming_bytes > usage.max_storage_bytes
+        ):
+            raise QuotaExceededError(f"Workspace storage limit exceeded ({usage.max_mb} MB max).")
+        if usage.max_documents > 0 and usage.used_documents + 1 > usage.max_documents:
+            raise QuotaExceededError(
+                f"Workspace document limit reached ({usage.max_documents} documents)."
+            )
+        workspace.reserved_storage_bytes = (
+            int(workspace.reserved_storage_bytes or 0) + incoming_bytes
+        )
+        workspace.reserved_document_count = int(workspace.reserved_document_count or 0) + 1
+        session.flush()
+        return usage
+
+    @staticmethod
+    def release_upload_reservation(
+        session: Session, workspace_id: uuid.UUID, *, reserved_bytes: int
+    ) -> None:
+        """Release a reservation after a stored document replaces it in quota usage."""
+        workspace = session.scalar(
+            select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+        )
+        if workspace is None:
+            return
+        workspace.reserved_storage_bytes = max(
+            0, int(workspace.reserved_storage_bytes or 0) - max(0, reserved_bytes)
+        )
+        workspace.reserved_document_count = max(0, int(workspace.reserved_document_count or 0) - 1)
+        session.flush()
 
     def check_page_quota(
         self,

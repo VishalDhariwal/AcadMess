@@ -3,11 +3,12 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import WORKSPACE_COOKIE_NAME, PortalApiDep, PortalContext
+from acadmess.api.rate_limits import enforce_account_limit
 from acadmess.api.schemas import (
     DocumentOut,
     GroupInviteOut,
@@ -150,6 +151,7 @@ def join_via_invite_code(
     payload: RedeemInviteRequest,
     ctx: PortalApiDep,
     response: Response,
+    request: Request,
 ) -> WorkspaceOut:
     """Allow an authenticated user to join a university workspace using a student invite code."""
     if ctx.user is None:
@@ -157,6 +159,7 @@ def join_via_invite_code(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User session required to redeem an invite code.",
         )
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
@@ -167,7 +170,8 @@ def join_via_invite_code(
             )
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invite code is invalid or unavailable.",
             ) from exc
         ws = ctx.container.workspace_service.get_workspace(session, workspace_id=mem.workspace_id)
         if ws is None:
@@ -330,9 +334,7 @@ def assign_subject_instructor(
                 session, subject_id=subj.id, user_id=user.id
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {
             "id": str(row.id),
             "subject_code": subj.code,
@@ -422,9 +424,7 @@ def create_invite_code(
                 expires_in_days=payload.expires_in_days,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return InviteCodeOut(
             id=inv.id,
             workspace_id=inv.workspace_id,
@@ -536,9 +536,7 @@ def create_study_group(
                 settings=ctx.container.settings,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         q = ctx.container.workspace_service.get_quota_usage(session, ws.id)
 
     response.set_cookie(
@@ -618,14 +616,13 @@ def remove_group_member(
                 session, workspace_id=workspace_id, user_id=user_id
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/groups/search", response_model=list[GroupSearchOut])
 def search_study_groups(
+    request: Request,
     ctx: PortalApiDep,
     q: str = "",
 ) -> list[GroupSearchOut]:
@@ -634,10 +631,9 @@ def search_study_groups(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required to search study groups.",
         )
+    enforce_account_limit(request, "discovery", str(ctx.user.id))
     with ctx.container.session_provider() as session:
-        rows = ctx.container.workspace_service.search_groups(
-            session, query=q, user_id=ctx.user.id
-        )
+        rows = ctx.container.workspace_service.search_groups(session, query=q, user_id=ctx.user.id)
         return [GroupSearchOut(**r) for r in rows]
 
 
@@ -659,9 +655,7 @@ def update_study_group(
                 require_publish_approval=payload.require_publish_approval,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         q = ctx.container.workspace_service.get_quota_usage(session, ws.id)
         return WorkspaceOut(
             id=ws.id,
@@ -688,12 +682,14 @@ def join_public_study_group(
     workspace_id: uuid.UUID,
     ctx: PortalApiDep,
     response: Response,
+    request: Request,
 ) -> WorkspaceOut:
     if ctx.user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required to join a study group.",
         )
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
@@ -703,9 +699,7 @@ def join_public_study_group(
                 session, workspace_id=workspace_id, user=user
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         ws = ctx.container.workspace_service.get_workspace(session, workspace_id=workspace_id)
         assert ws is not None
         q = ctx.container.workspace_service.get_quota_usage(session, ws.id)
@@ -778,12 +772,14 @@ def request_to_join_group(
     workspace_id: uuid.UUID,
     payload: GroupJoinRequestCreate,
     ctx: PortalApiDep,
+    request: Request,
 ) -> GroupJoinRequestOut:
     if ctx.user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required to request group access.",
         )
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
@@ -793,9 +789,7 @@ def request_to_join_group(
                 session, workspace_id=workspace_id, user=user, message=payload.message
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return GroupJoinRequestOut(
             id=req.id,
             workspace_id=req.workspace_id,
@@ -832,9 +826,7 @@ def review_group_join_request(
                 approve=approve,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         u = ctx.container.user_service.get_by_id(session, req.user_id)
         return GroupJoinRequestOut(
             id=req.id,
@@ -1010,9 +1002,7 @@ def share_personal_documents_into_group(
                     publish=payload.publish,
                 )
             except PermissionError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-                ) from exc
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)

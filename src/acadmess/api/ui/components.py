@@ -4,7 +4,6 @@
 # ruff: noqa: E501
 
 import html
-import json
 
 from acadmess.api.deps import PortalContext
 from acadmess.api.ui.icons import (
@@ -24,6 +23,7 @@ from acadmess.api.ui.icons import (
     icon_upload,
     icon_users,
 )
+from acadmess.api.ui.security import json_for_html_script
 from acadmess.api.ui.styles import UI_CSS
 from acadmess.services.workspaces import QuotaUsage
 
@@ -36,7 +36,7 @@ def _nav_link(href: str, icon_svg: str, label: str, key: str, active_nav: str) -
     is_active = active_nav == key
     cls = "nav-link active" if is_active else "nav-link"
     current = ' aria-current="page"' if is_active else ""
-    return f'<a class="{cls}" href="{href}"{current}>{icon_svg}<span>{label}</span></a>'
+    return f'<a class="{cls}" href="{esc(href)}"{current}>{icon_svg}<span>{esc(label)}</span></a>'
 
 
 def render_sidebar(
@@ -88,7 +88,7 @@ def render_sidebar(
         if is_uni_admin and is_university_ws:
             uni_links.append(
                 _nav_link(
-                    "/ui/members", icon_users(), "Members &amp; Teachers", "members", active_nav
+                    "/ui/members", icon_users(), "Members & Teachers", "members", active_nav
                 )
             )
             uni_links.append(
@@ -444,8 +444,9 @@ def render_app_shell(
         default_uni=default_uni,
         uni_readonly=uni_readonly,
     )
-    units_json = json.dumps(units_map or {})
-    docs_json = json.dumps(doc_versions or [])
+    portal_json = json_for_html_script(
+        {"units": units_map or {}, "documents": doc_versions or []}
+    )
     ws_id_str = str(ctx.active_workspace_id) if ctx.active_workspace_id else ""
 
     return f"""<!doctype html>
@@ -466,10 +467,18 @@ def render_app_shell(
     </div>
   </div>
   {modals_html}
+<script type="application/json" id="portal-ui-data">{portal_json}</script>
 <script>
-const UNITS_BY_SUBJ = {units_json};
-const DOC_VERSIONS = {docs_json};
-const ACTIVE_WS_ID = {json.dumps(ws_id_str)};
+const PORTAL_UI_DATA = JSON.parse(document.getElementById('portal-ui-data')?.textContent || '{{}}');
+const UNITS_BY_SUBJ = PORTAL_UI_DATA.units || {{}};
+const DOC_VERSIONS = PORTAL_UI_DATA.documents || [];
+const ACTIVE_WS_ID = {json_for_html_script(ws_id_str)};
+
+function internalUuidPath(prefix, rawId) {{
+  const id = String(rawId || '');
+  if (!/^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$/i.test(id)) return null;
+  return prefix + encodeURIComponent(id);
+}}
 
 function toggleSidebar() {{
   document.getElementById('app-sidebar')?.classList.toggle('open');
@@ -502,7 +511,7 @@ function openUploadModal(subjectCode, uni, parentDocId) {{
   const cancelBtn = document.getElementById('modal-upload-cancel');
   if (queueBox && (!submitBtn || !submitBtn.disabled)) {{
     queueBox.style.display = 'none';
-    queueBox.innerHTML = '';
+    queueBox.replaceChildren();
     if (st) {{ st.textContent = ''; st.classList.remove('err'); }}
     if (refreshBtn) refreshBtn.style.display = 'none';
     if (cancelBtn) cancelBtn.textContent = 'Cancel';
@@ -614,18 +623,34 @@ async function loadRecentJobs() {{
   }}
   const hasRunning = jobs.some(j => j.status === 'queued' || j.status === 'running');
   if (dot) dot.classList.toggle('on', hasRunning);
-  body.innerHTML = jobs.map(j => {{
+  const fragment = document.createDocumentFragment();
+  jobs.forEach(j => {{
+    const row = document.createElement('div');
+    row.style.cssText = 'padding:7px 2px;border-bottom:1px solid #f3f4f6;';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:600;color:var(--text);';
+    const link = document.createElement('a');
+    link.textContent = j.title || 'Document';
+    const documentPath = internalUuidPath('/ui/documents/', j.document_id);
+    if (documentPath) {{
+      link.href = documentPath;
+    }} else {{
+      link.removeAttribute('href');
+    }}
+    title.append(link);
+    const meta = document.createElement('div');
+    meta.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-top:3px;';
+    const badge = document.createElement('span');
     const badgeCls = j.status === 'completed' ? 'pub' : (j.status === 'failed' ? 'draft' : 'type');
-    return `<div style="padding:7px 2px;border-bottom:1px solid #f3f4f6;">
-      <div style="font-weight:600;color:var(--text);">
-        <a href="/ui/documents/${{j.document_id}}">${{j.title || 'Document'}}</a>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;">
-        <span class="badge ${{badgeCls}}">${{j.status}} (${{j.stage}})</span>
-        <span>${{j.total_pages || 0}} pages</span>
-      </div>
-    </div>`;
-  }}).join('');
+    badge.className = 'badge ' + badgeCls;
+    badge.textContent = String(j.status || 'unknown') + ' (' + String(j.stage || '') + ')';
+    const pages = document.createElement('span');
+    pages.textContent = String(Number(j.total_pages) || 0) + ' pages';
+    meta.append(badge, pages);
+    row.append(title, meta);
+    fragment.append(row);
+  }});
+  body.replaceChildren(fragment);
 }}
 
 function syncModalUploadPickers() {{
@@ -636,7 +661,10 @@ function syncModalUploadPickers() {{
   const key = opt.dataset.uni + '::' + opt.value;
   const unitSel = document.getElementById('modal-upload-unit');
   if (unitSel) {{
-    unitSel.innerHTML = '<option value="">(No Unit)</option>';
+    const emptyUnit = document.createElement('option');
+    emptyUnit.value = '';
+    emptyUnit.textContent = '(No Unit)';
+    unitSel.replaceChildren(emptyUnit);
     (UNITS_BY_SUBJ[key] || []).forEach(u => {{
       const o = document.createElement('option');
       o.value = String(u.unit_order);
@@ -646,7 +674,10 @@ function syncModalUploadPickers() {{
   }}
   const parentSel = document.getElementById('modal-upload-parent');
   if (parentSel) {{
-    parentSel.innerHTML = '<option value="">Select existing document...</option>';
+    const emptyParent = document.createElement('option');
+    emptyParent.value = '';
+    emptyParent.textContent = 'Select existing document...';
+    parentSel.replaceChildren(emptyParent);
     DOC_VERSIONS.filter(
       d => d.subject_code === opt.value && d.university === opt.dataset.uni
     ).forEach(d => {{
@@ -686,11 +717,11 @@ function renderSelectedQueuePreview(files) {{
   if (!box) return;
   if (!files || !files.length) {{
     box.style.display = 'none';
-    box.innerHTML = '';
+    box.replaceChildren();
     return;
   }}
   box.style.display = 'block';
-  box.innerHTML = '';
+  box.replaceChildren();
   Array.from(files).forEach((f, idx) => {{
     const row = document.createElement('div');
     row.id = 'upload-queue-row-' + idx;
@@ -873,8 +904,11 @@ if (modalUploadForm) {{
       const results = await Promise.all(pollTasks);
       if (typeof loadRecentJobs === 'function') loadRecentJobs();
       if (files.length === 1 && results[0] && results[0].document_id) {{
-        window.location.href = '/ui/documents/' + results[0].document_id;
-        return;
+        const documentPath = internalUuidPath('/ui/documents/', results[0].document_id);
+        if (documentPath) {{
+          window.location.assign(documentPath);
+          return;
+        }}
       }}
       st.textContent = 'Finished: ' + completed + ' completed, ' + failed + ' failed.';
       if (failed) st.classList.add('err');
@@ -930,7 +964,8 @@ if (modalGroupForm) {{
     }});
     if (res.ok) {{
       const g = await res.json();
-      window.location.href = '/ui/groups/' + g.id;
+      const groupPath = internalUuidPath('/ui/groups/', g.id);
+      if (groupPath) window.location.assign(groupPath);
     }}
     else {{
       st.classList.add('err');
@@ -958,7 +993,7 @@ async function openSharePersonalModal(groupId) {{
     if (!res.ok) {{ box.textContent = 'Could not load Personal Library subjects. Please try again.'; return; }}
     const subjects = await res.json();
     if (!subjects.length) {{ box.textContent = 'No subjects found in your Personal Library yet.'; return; }}
-    box.innerHTML = '';
+    box.replaceChildren();
     subjects.forEach((subject) => {{
       const wrap = document.createElement('section');
       wrap.className = 'share-subject-row';
@@ -1107,7 +1142,8 @@ if (modalJoinForm) {{
       }});
       if (res.ok) {{
         const g = await res.json();
-        window.location.href = '/ui/groups/' + g.id;
+        const groupPath = internalUuidPath('/ui/groups/', g.id);
+        if (groupPath) window.location.assign(groupPath);
       }} else {{
         st.classList.add('err');
         st.textContent = await res.text();

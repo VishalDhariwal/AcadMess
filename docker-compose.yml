@@ -2,34 +2,46 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: acadmess-postgres
+    profiles: [database]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-acadmess}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-acadmess}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-acadmess}
-    ports:
-      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - acadmess_pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-acadmess} -d ${POSTGRES_DB:-acadmess}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    cap_drop: [NET_RAW, SYS_PTRACE]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend]
 
   libreoffice:
     build:
       context: ./docker/libreoffice
     container_name: acadmess-libreoffice
     restart: unless-stopped
+    user: "10001:10001"
     volumes:
       - ./data/render_tmp:/work
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=512m
+    mem_limit: ${ACADMESS_RENDERER_MEMORY_LIMIT:-2g}
+    cpus: ${ACADMESS_RENDERER_CPU_LIMIT:-1.0}
+    networks: [backend]
 
   ngrok:
     image: ngrok/ngrok:latest
     container_name: acadmess-ngrok
-    profiles: ["tunnel"]
+    profiles: [tunnel]
     restart: unless-stopped
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
@@ -42,7 +54,7 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: acadmess-cloudflared
-    profiles: ["cloudflare"]
+    profiles: [cloudflare]
     restart: unless-stopped
     command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
     extra_hosts:
@@ -52,23 +64,68 @@ services:
     build:
       context: .
     container_name: acadmess-app
-    profiles: ["app"]
+    profiles: [app]
     restart: unless-stopped
-    env_file:
-      - .env
+    user: "10001:10001"
+    env_file: [.env]
     environment:
-      ACADMESS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-acadmess}@postgres:5432/${POSTGRES_DB:-acadmess}
+      ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
       ACADMESS_LIBREOFFICE_MODE: local
       ACADMESS_EMBEDDING_DEVICE: auto
+      ACADMESS_INGESTION_MODE: external
+      HF_HOME: /app/data/hf_cache
+      TMPDIR: /tmp
+    command: ["sh", "-c", "alembic upgrade head && exec acadmess api serve --host 0.0.0.0 --port 8080"]
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/app/data
-      - acadmess_hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=1g
+    networks: [backend, egress]
+
+  acadmess-worker:
+    build:
+      context: .
+    container_name: acadmess-worker
+    profiles: [app]
+    restart: unless-stopped
+    user: "10001:10001"
+    env_file: [.env]
+    environment:
+      ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
+      ACADMESS_LIBREOFFICE_MODE: local
+      ACADMESS_INGESTION_MODE: external
+      ACADMESS_INGESTION_WORKERS: ${ACADMESS_INGESTION_WORKERS:-1}
+      HF_HOME: /app/data/hf_cache
+      TMPDIR: /tmp
+    command: ["acadmess", "worker", "run"]
+    volumes:
+      - ./data:/app/data
     depends_on:
-      postgres:
+      acadmess:
         condition: service_healthy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=1g
+    mem_limit: 4g
+    cpus: ${ACADMESS_INGESTION_CPU_LIMIT:-2.0}
+    networks: [backend, egress]
 
 volumes:
   acadmess_pgdata:
-  acadmess_hf_cache:
+
+networks:
+  backend:
+    internal: true
+  egress: {}

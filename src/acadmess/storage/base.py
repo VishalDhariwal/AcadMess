@@ -11,6 +11,14 @@ class StorageBackend(Protocol):
         """Persist raw bytes under ``key`` and return the stored key."""
         ...
 
+    def save_file(self, key: str, source: Path) -> str:
+        """Persist a local file by streaming it, without materializing it in memory."""
+        ...
+
+    def copy_to_path(self, key: str, destination: Path) -> None:
+        """Download/copy an object to a local path using bounded memory."""
+        ...
+
     def read_bytes(self, key: str) -> bytes:
         """Read and return raw bytes stored at ``key``."""
         ...
@@ -42,7 +50,9 @@ def document_source_key(
     workspace_id: str | None = None,
 ) -> str:
     """Build deterministic key for an uploaded source file."""
-    safe_name = Path(filename).name
+    # Client filenames are metadata only; storage keys use a generated stable name.
+    suffix = Path(filename).suffix.lower()
+    safe_name = f"source{suffix}"
     return f"{_subject_prefix(subject_id, workspace_id)}/docs/{document_id}/source/{safe_name}"
 
 

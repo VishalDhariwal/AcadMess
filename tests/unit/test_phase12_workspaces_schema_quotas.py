@@ -113,9 +113,7 @@ def _fake_workspace_session():
             sql = str(stmt)
             params = stmt.compile().params
             if "documents.file_size_bytes" in sql and "documents.total_pages" in sql:
-                ws_id = next(
-                    (v for v in params.values() if isinstance(v, uuid.UUID)), None
-                )
+                ws_id = next((v for v in params.values() if isinstance(v, uuid.UUID)), None)
                 docs = [d for d in store["documents"] if d.workspace_id == ws_id]
                 return _FakeExec(
                     [
@@ -259,6 +257,7 @@ def test_teacher_assignment_and_student_invite_code_redemption() -> None:
     invite = svc.create_student_invite_code(
         sess, workspace_id=uni_ws.id, program="BTech CSE", semester=5, max_uses=1
     )
+    assert len(invite.code.rsplit("-", maxsplit=1)[1]) == 32
     mem = svc.redeem_student_invite_code(sess, code=invite.code, user=student)
     assert mem.role == "student"
     assert mem.program == "BTech CSE"

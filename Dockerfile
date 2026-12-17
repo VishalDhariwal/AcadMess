@@ -2,7 +2,9 @@ FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_SYSTEM_PYTHON=1
+    UV_SYSTEM_PYTHON=1 \
+    HOME=/home/acadmess \
+    TMPDIR=/tmp
 
 WORKDIR /app
 
@@ -23,6 +25,14 @@ COPY src ./src
 COPY alembic ./alembic
 
 RUN uv pip install --no-cache .
+
+RUN groupadd --system --gid 10001 acadmess \
+    && useradd --system --uid 10001 --gid acadmess --home-dir /home/acadmess \
+        --create-home --shell /usr/sbin/nologin acadmess \
+    && mkdir -p /app/data/storage /app/data/render_tmp /app/data/hf_cache \
+    && chown -R acadmess:acadmess /app/data /home/acadmess
+
+USER acadmess:acadmess
 
 EXPOSE 8080
 

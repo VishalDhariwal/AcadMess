@@ -12,6 +12,10 @@ from pydantic import AnyHttpUrl
 from acadmess.api.auth import BearerAuthMiddleware
 from acadmess.api.deps import ApiContainer
 from acadmess.api.inspector_ui import router as ui_router
+from acadmess.api.resource_middleware import (
+    SensitiveRequestRateLimitMiddleware,
+    UploadRequestSizeLimitMiddleware,
+)
 from acadmess.api.routes_auth import router as auth_router
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
@@ -38,9 +42,10 @@ def create_app(
     )
     mcp_server = None
     auth_settings: AuthSettings | None = None
+    oauth_enabled = cfg.org_mode or cfg.env_mode == "production" or not cfg.dev_owner_mode
 
     if mount_mcp:
-        if cfg.org_mode:
+        if oauth_enabled:
             base_url = cfg.public_base_url.rstrip("/")
             auth_settings = AuthSettings(
                 issuer_url=AnyHttpUrl(base_url),
@@ -112,11 +117,38 @@ def create_app(
     app.include_router(groups_router)
     app.include_router(ui_router)
 
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        # Existing SSR pages still contain inline scripts, event handlers and styles.
+        # Enforce structural restrictions now; evaluate a strict script/style policy
+        # in report-only mode before migrating those pages to nonces or static assets.
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+        )
+        response.headers.setdefault(
+            "Content-Security-Policy-Report-Only",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
+            "form-action 'self'; worker-src 'self' blob:; media-src 'self' blob:",
+        )
+        return response
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    if cfg.org_mode and auth_settings is not None:
+    if oauth_enabled and auth_settings is not None:
         app.router.routes.extend(
             create_auth_routes(
                 provider=oauth_provider,
@@ -141,7 +173,13 @@ def create_app(
             BearerAuthMiddleware,
             token=cfg.api_bearer_token,
             protect_ui=cfg.protect_ui,
-            protect_mcp=not cfg.org_mode,
+            protect_mcp=not oauth_enabled,
         )
+
+    app.add_middleware(
+        UploadRequestSizeLimitMiddleware,
+        max_request_bytes=cfg.max_request_body_mb * 1024 * 1024,
+    )
+    app.add_middleware(SensitiveRequestRateLimitMiddleware)
 
     return app

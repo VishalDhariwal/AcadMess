@@ -3,7 +3,6 @@
 # HTML and JavaScript templates keep their rendered lines readable in the browser.
 # ruff: noqa: E501
 
-import json
 import uuid
 from collections import defaultdict
 
@@ -24,6 +23,7 @@ from acadmess.api.ui.icons import (
     icon_users,
 )
 from acadmess.api.ui.pages_portal import _render_page
+from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import (
     StudyGroupItem,
     StudyGroupJoinRequest,
@@ -154,18 +154,37 @@ function renderDiscoverGroups(rows) {
   const box = document.getElementById('group-search-results');
   if (!box) return;
   if (!rows.length) {
-    box.innerHTML = '<div class="group-discover-empty">No discoverable groups match your search.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'group-discover-empty';
+    empty.textContent = 'No discoverable groups match your search.';
+    box.replaceChildren(empty);
     return;
   }
-  box.innerHTML = '';
+  box.replaceChildren();
   rows.forEach((g) => {
+    const groupPath = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(g.id || ''))
+      ? '/ui/groups/' + encodeURIComponent(String(g.id)) : null;
+    if (!groupPath) return;
     const card = document.createElement('article');
     card.className = 'group-discover-card';
     const main = document.createElement('div');
     main.className = 'group-discover-main';
     const mark = document.createElement('div');
     mark.className = 'group-card-mark';
-    mark.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '19'); svg.setAttribute('height', '19');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('aria-hidden', 'true');
+    const personPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    personPath.setAttribute('d', 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2');
+    const personCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    personCircle.setAttribute('cx', '9'); personCircle.setAttribute('cy', '7');
+    personCircle.setAttribute('r', '4');
+    const secondPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    secondPath.setAttribute('d', 'M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75');
+    svg.append(personPath, personCircle, secondPath);
+    mark.append(svg);
     const copy = document.createElement('div');
     copy.className = 'group-card-copy';
     const title = document.createElement('h3');
@@ -187,7 +206,7 @@ function renderDiscoverGroups(rows) {
     if (g.already_member) {
       const open = document.createElement('a');
       open.className = 'btn btn-outline btn-sm';
-      open.href = '/ui/groups/' + g.id;
+      open.href = groupPath;
       open.textContent = 'Open group';
       actions.append(open);
     } else if (g.is_public) {
@@ -197,8 +216,8 @@ function renderDiscoverGroups(rows) {
       join.textContent = 'Join group';
       join.onclick = async () => {
         join.disabled = true;
-        const res = await fetch('/api/groups/' + g.id + '/join-public', { method: 'POST' });
-        if (res.ok) window.location.href = '/ui/groups/' + g.id;
+        const res = await fetch('/api/groups/' + encodeURIComponent(String(g.id)) + '/join-public', { method: 'POST' });
+        if (res.ok) window.location.assign(groupPath);
         else { join.disabled = false; showGroupActionError(await res.text()); }
       };
       actions.append(join);
@@ -240,10 +259,19 @@ async function runGroupSearch() {
   const input = document.getElementById('group-search-input');
   const box = document.getElementById('group-search-results');
   if (!box) return;
-  box.innerHTML = '<div class="group-discover-empty">Searching…</div>';
+  const loading = document.createElement('div');
+  loading.className = 'group-discover-empty';
+  loading.textContent = 'Searching…';
+  box.replaceChildren(loading);
   const q = input?.value || '';
   const res = await fetch('/api/groups/search?q=' + encodeURIComponent(q));
-  if (!res.ok) { box.innerHTML = '<div class="group-discover-empty">Could not load groups. Please try again.</div>'; return; }
+  if (!res.ok) {
+    const error = document.createElement('div');
+    error.className = 'group-discover-empty';
+    error.textContent = 'Could not load groups. Please try again.';
+    box.replaceChildren(error);
+    return;
+  }
   renderDiscoverGroups(await res.json());
 }
 const groupSearchInput = document.getElementById('group-search-input');
@@ -476,9 +504,9 @@ def group_detail_page(group_id: uuid.UUID, ctx: PortalUiDep) -> HTMLResponse:
         str(item.document_id): {"approved": bool(item.is_approved)} for item in all_items
     }
     detail_script = f"""
-window.ACTIVE_GROUP_ID = {json.dumps(str(group.id))};
-window.GROUP_REQUIRE_APPROVAL = {json.dumps(bool(group.require_publish_approval))};
-window.GROUP_SHARED_DOCUMENTS = {json.dumps(shared_docs_state)};
+window.ACTIVE_GROUP_ID = {json_for_html_script(str(group.id))};
+window.GROUP_REQUIRE_APPROVAL = {json_for_html_script(bool(group.require_publish_approval))};
+window.GROUP_SHARED_DOCUMENTS = {json_for_html_script(shared_docs_state)};
 function copyGroupCode() {{
   const code = document.getElementById('group-invite-code')?.textContent || '';
   navigator.clipboard?.writeText(code).then(() => {{
