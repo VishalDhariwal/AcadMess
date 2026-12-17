@@ -111,6 +111,7 @@ class IngestionService:
         doc_order: int = 0,
         title: str | None = None,
         is_published: bool = True,
+        uploaded_by_user_id: uuid.UUID | None = None,
         parent_document_id: uuid.UUID | None = None,
         existing_document_id: uuid.UUID | None = None,
         existing_job_id: uuid.UUID | None = None,
@@ -279,6 +280,7 @@ class IngestionService:
             doc = Document(
                 id=doc_id,
                 workspace_id=getattr(subject, "workspace_id", None),
+                uploaded_by_user_id=uploaded_by_user_id,
                 subject_id=subject.id,
                 unit_id=effective_unit_id,
                 version_group_id=version_group_id,

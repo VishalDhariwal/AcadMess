@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     default_personal_max_storage_bytes: int = 100 * 1024 * 1024
     default_personal_max_documents: int = 25
     default_personal_max_pages: int = 1000
+    default_group_max_storage_bytes: int = 250 * 1024 * 1024
+    default_group_max_documents: int = 100
+    default_group_max_pages: int = 4000
+    max_groups_per_user: int = 3
+    group_invite_ttl_hours: int = 24
     default_university_max_storage_bytes: int = 10 * 1024 * 1024 * 1024
     default_university_max_documents: int = 2000
     default_university_max_pages: int = 100000

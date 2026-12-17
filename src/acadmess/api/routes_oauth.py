@@ -6,12 +6,12 @@ import time
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Request, status
+from fastapi import APIRouter, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from acadmess.api.deps import ContainerDep
+from acadmess.api.deps import ContainerDep, PortalApiDep
 from acadmess.api.ui.icons import icon_book
 from acadmess.auth.oauth_server import (
     AcadmessOAuthProvider,
@@ -20,9 +20,36 @@ from acadmess.auth.oauth_server import (
     decode_consent_tx,
     encode_consent_tx,
 )
-from acadmess.db.models import SemesterCourse, Workspace, WorkspaceMembership
+from acadmess.db.models import OAuthToken, SemesterCourse, Workspace, WorkspaceMembership
 
 router = APIRouter(tags=["oauth-login"])
+
+
+@router.post("/api/oauth/connections/{client_id}/revoke")
+def revoke_oauth_connection(client_id: str, ctx: PortalApiDep) -> dict[str, int]:
+    """Revoke every active token for one OAuth client owned by the signed-in user."""
+    if ctx.user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
+        )
+    with ctx.container.session_provider() as session:
+        tokens = list(
+            session.scalars(
+                select(OAuthToken).where(
+                    OAuthToken.client_id == client_id,
+                    OAuthToken.user_id == ctx.user.id,
+                    OAuthToken.revoked.is_(False),
+                )
+            ).all()
+        )
+        if not tokens:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Active connection not found."
+            )
+        for token in tokens:
+            token.revoked = True
+        session.flush()
+    return {"revoked": len(tokens)}
 
 
 def _get_oauth_provider(request: Request) -> AcadmessOAuthProvider:

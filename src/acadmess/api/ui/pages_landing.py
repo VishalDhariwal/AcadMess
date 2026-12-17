@@ -136,7 +136,8 @@ def _render_problem() -> str:
         ("04", "Details are hard to find", "Finding the right lecture, slide, table, or note takes time."),
     )
     cards = "".join(
-        f'<article class="lp-pain-card" data-reveal><span class="lp-pain-num">{number}</span>'
+        f'<article class="lp-pain-card" data-reveal="{("from-left" if int(number) % 2 else "from-right")}">'
+        f'<span class="lp-pain-num">{number}</span>'
         f"<h3>{title}</h3><p>{description}</p></article>"
         for number, title, description in pain_points
     )
@@ -194,12 +195,14 @@ def _render_how_it_works() -> str:
         ("Connect", "Use the AI tools you already know", "Connect compatible clients through MCP so they can retrieve relevant course context with references to its source.", ("Connect ChatGPT, Claude, and other MCP clients", "Use local STDIO or OAuth 2.1 Streamable HTTP", "Keep retrieved material tied to its source")),
     )
     tabs: list[str] = []
-    panels: list[str] = []
+    copy_panels: list[str] = []
+    visual_panels: list[str] = []
     for idx, (title, heading, description, bullets) in enumerate(stages, start=1):
         active = " active" if idx == 1 else ""
         tabs.append(
             f'<button type="button" class="lp-step-tab{active}" data-reveal data-stage="{idx - 1}" '
-            f'aria-pressed="{str(idx == 1).lower()}" aria-controls="lp-stage-panel">'
+            f'aria-pressed="{str(idx == 1).lower()}" '
+            'aria-controls="lp-step-copy-stack lp-stage-panel">'
             f'<span class="lp-step-tab-number">0{idx}</span><span class="lp-step-tab-label">{title}'
             f"<small>{('Add materials', 'Build course context', 'Use your connected AI')[idx - 1]}</small>"
             "</span></button>"
@@ -207,25 +210,33 @@ def _render_how_it_works() -> str:
         bullet_html = "".join(
             f"<li>{icon_check_circle(15)}<span>{bullet}</span></li>" for bullet in bullets
         )
-        panels.append(
+        copy_panels.append(
+            f'<article class="lp-step-copy-panel" data-copy-panel="{idx - 1}">'
+            f'<span class="lp-stage-step">Step 0{idx}</span><h3>{heading}</h3>'
+            f"<p>{description}</p><ul class=\"lp-stage-list\">{bullet_html}</ul></article>"
+        )
+        visual_panels.append(
             f'<div class="lp-stage-panel" data-panel="{idx - 1}">'
-            f'<div class="lp-stage-copy"><span class="lp-stage-step">Step 0{idx}</span>'
-            f"<h3>{heading}</h3><p>{description}</p><ul class=\"lp-stage-list\">{bullet_html}</ul></div>"
             f'<div class="lp-stage-visual">{_render_stage_visual(idx)}</div></div>'
         )
     return f"""
   <section class="lp-section" id="how-it-works" aria-labelledby="how-title">
-    <div class="lp-wrap">
-      <div class="lp-how-head"><div data-reveal-group><span class="lp-kicker">A simple study workflow</span>
-        <h2 id="how-title" data-reveal>From course files to useful context.</h2>
-        <p class="lp-section-intro" data-reveal>Set up your academic library once. Keep it organized, then connect the tools that help you study.</p>
-      </div></div>
-      <div class="lp-timeline" id="lp-timeline">
-        <div class="lp-step-tabs" role="group" aria-label="How Acadmess works" data-reveal-group>
-          <span class="lp-step-track" aria-hidden="true"><span class="lp-step-progress" id="lp-step-progress"></span></span>
-          {''.join(tabs)}
+    <div class="lp-how-scroll lp-timeline" id="lp-timeline">
+      <div class="lp-how-sticky">
+        <div class="lp-wrap lp-story-layout">
+          <div class="lp-story-sidebar">
+            <div class="lp-how-head" data-reveal-group><div><span class="lp-kicker">A simple study workflow</span>
+              <h2 id="how-title" data-reveal>From course files to useful context.</h2>
+              <p class="lp-section-intro" data-reveal>Set up your academic library once. Keep it organized, then connect the tools that help you study.</p>
+            </div></div>
+            <div class="lp-step-tabs" role="group" aria-label="How Acadmess works" data-reveal-group>
+              <span class="lp-step-track" aria-hidden="true"><span class="lp-step-progress" id="lp-step-progress"></span></span>
+              {''.join(tabs)}
+            </div>
+            <div class="lp-step-copy-stack" id="lp-step-copy-stack" aria-live="polite">{''.join(copy_panels)}</div>
+          </div>
+          <div class="lp-stage" id="lp-stage-panel" aria-live="polite" data-reveal>{''.join(visual_panels)}</div>
         </div>
-        <div class="lp-stage" id="lp-stage-panel" aria-live="polite" data-reveal>{''.join(panels)}</div>
       </div>
     </div>
   </section>"""
@@ -233,25 +244,89 @@ def _render_how_it_works() -> str:
 
 def _render_capabilities() -> str:
     items = (
-        (icon_file(), "Document Intelligence", "Parses PDF with Docling and PyMuPDF, PowerPoint with python-pptx plus LibreOffice slide rendering and speaker notes, and DOCX."),
-        (icon_sparkles(), "Academic Knowledge Retrieval", "Combines dense pgvector search with PostgreSQL full-text and trigram search, reciprocal rank fusion, and cross-encoder reranking."),
-        (icon_link(), "Source References", "Retrieved excerpts map back to their course, document version, unit, and page or slide."),
-        (icon_building(), "MCP Integration", "Connect ChatGPT, Claude Desktop, and other MCP clients through STDIO or OAuth 2.1 Streamable HTTP."),
-        (icon_layers(), "Private Workspaces", "Use an isolated Personal Workspace or role-scoped, semester-isolated University Workspaces."),
+        (
+            "Document Intelligence",
+            "Turn PDFs, slides, and notes into structured course material.",
+            """<div class="lp-cap-doc-flow"><div class="lp-cap-file-stack">
+              <span class="lp-cap-file pdf">PDF <small>Lecture 04</small></span>
+              <span class="lp-cap-file ppt">PPT <small>Week 4 slides</small></span>
+              <span class="lp-cap-file doc">DOC <small>Speaker notes</small></span>
+            </div><span class="lp-cap-flow-arrow" aria-hidden="true">→</span>
+            <div class="lp-cap-structured"><span class="lp-cap-demo-label">COURSE CONTENT</span>
+              <strong>Process Management</strong><span class="lp-cap-demo-line long"></span>
+              <span class="lp-cap-demo-line"></span><span class="lp-cap-demo-line short"></span>
+              <span class="lp-cap-page-tag">Pages · Slides · Notes</span></div></div>""",
+        ),
+        (
+            "Academic Knowledge Retrieval",
+            "Find relevant passages across lectures and course documents.",
+            """<div class="lp-cap-search-demo"><div class="lp-cap-searchbar"><span class="lp-cap-search-icon" aria-hidden="true"></span>
+              <span>How does process scheduling work?</span><kbd>⌕</kbd></div>
+              <div class="lp-cap-search-result"><span class="lp-cap-demo-label">RELEVANT LECTURE PASSAGE</span>
+                <strong>Process Management · Lecture 04</strong>
+                <p>“The scheduler selects a process from the ready queue…”</p>
+                <span class="lp-cap-result-meta">Unit 3 <i>•</i> Page 12 <b>High relevance</b></span></div></div>""",
+        ),
+        (
+            "Source References",
+            "Trace retrieved information back to its original page or slide.",
+            """<div class="lp-cap-citation-demo"><div class="lp-cap-excerpt"><span class="lp-cap-demo-label">RETRIEVED EXCERPT</span>
+              <p>“A process moves from ready to running when selected by the CPU scheduler.”</p>
+              <span class="lp-cap-citation-pill">Course context attached</span></div>
+              <span class="lp-cap-citation-link" aria-hidden="true"><i></i><i></i><i></i></span>
+              <div class="lp-cap-source-page"><span class="lp-cap-source-type">SLIDE 12</span>
+                <strong>Lecture 04</strong><span class="lp-cap-demo-line"></span><span class="lp-cap-demo-line short"></span>
+                <span class="lp-cap-source-mark">Process states</span></div></div>""",
+        ),
+        (
+            "MCP Integration",
+            "Connect ChatGPT, Claude, and other compatible MCP clients to course context.",
+            """<div class="lp-cap-mcp-demo"><div class="lp-cap-mcp-core"><span class="lp-cap-mcp-mark">A</span>
+              <strong>Acadmess</strong><small>Course context</small></div>
+              <span class="lp-cap-mcp-branch" aria-hidden="true"><i></i><i></i></span>
+              <div class="lp-cap-mcp-clients"><span class="lp-cap-client chatgpt"><b aria-hidden="true">✳</b> ChatGPT</span>
+                <span class="lp-cap-client claude"><b aria-hidden="true">✳</b> Claude</span>
+              </div><span class="lp-cap-mcp-label">MCP connection</span></div>""",
+        ),
+        (
+            "Private Workspaces",
+            "Keep personal study materials separate from university libraries.",
+            """<div class="lp-cap-workspace-demo"><div class="lp-cap-library personal"><span class="lp-cap-demo-label">PERSONAL</span>
+              <strong>My study library</strong><span class="lp-cap-library-row"><i></i>Lecture notes</span>
+              <span class="lp-cap-library-row"><i></i>Saved readings</span></div>
+              <span class="lp-cap-library-divider" aria-hidden="true"></span>
+              <div class="lp-cap-library university"><span class="lp-cap-demo-label">UNIVERSITY</span>
+                <strong>Semester 2 · CSET334</strong><span class="lp-cap-library-row"><i></i>Process Management</span>
+                <span class="lp-cap-library-row"><i></i>Shared course files</span></div></div>""",
+        ),
     )
-    cards = "".join(
-        f'<article class="lp-cap-card" data-reveal><span class="lp-cap-icon">{icon}</span>'
-        f"<h3>{title}</h3><p>{description}</p></article>"
-        for icon, title, description in items
+    options = "".join(
+        f'<button class="lp-cap-option{" active" if index == 0 else ""}" id="lp-cap-tab-{index}" '
+        f'type="button" aria-controls="lp-cap-panel-{index}" data-cap-index="{index}">'
+        f'<span class="lp-cap-option-number">0{index + 1}</span><span class="lp-cap-option-copy">'
+        f'<strong>{title}</strong><small>{description}</small></span></button>'
+        for index, (title, description, _) in enumerate(items)
+    )
+    panels = "".join(
+        f'<section class="lp-cap-panel{" is-active" if index == 0 else ""}" id="lp-cap-panel-{index}" '
+        f'data-cap-panel="{index}"><div class="lp-cap-panel-copy"><h3>{title}</h3><p>{description}</p></div>'
+        f'<div class="lp-cap-visual-stage" aria-hidden="true">'
+        f'<div class="lp-cap-demo lp-cap-demo-{index + 1}">{demonstration}</div></div></section>'
+        for index, (title, description, demonstration) in enumerate(items)
     )
     return f"""
   <section class="lp-section lp-band" aria-labelledby="capabilities-title">
     <div class="lp-wrap lp-cap-layout">
-      <div class="lp-cap-lead" data-reveal-group><span class="lp-kicker">Built for real course material</span>
+      <div class="lp-cap-intro" data-reveal-group><span class="lp-kicker">Built for real course material</span>
         <h2 id="capabilities-title" data-reveal>A careful foundation for academic context.</h2>
-        <p data-reveal>Acadmess organizes and retrieves the content your courses already contain, then makes source context available to your connected tools.</p>
+        <p data-reveal>Organize course materials into useful context, then bring the relevant sources to the AI tools you use.</p>
       </div>
-      <div class="lp-cap-grid" data-reveal-group>{cards}</div>
+      <div class="lp-cap-experience">
+        <div class="lp-cap-selector" role="group" aria-label="Acadmess capabilities">
+          {options}
+        </div>
+        <div class="lp-cap-stage">{panels}</div>
+      </div>
     </div>
   </section>"""
 
@@ -378,9 +453,61 @@ _LANDING_SCRIPT = r"""
   const heroArt = document.querySelector('.lp-hero-art');
   const aboutIllustration = document.querySelector('.lp-about-illustration');
   const timeline = document.getElementById('lp-timeline');
+  const capSelector = document.querySelector('.lp-cap-selector');
+  const capOptions = Array.from(document.querySelectorAll('.lp-cap-option'));
+  const capPanels = Array.from(document.querySelectorAll('.lp-cap-panel'));
   const tabs = Array.from(document.querySelectorAll('.lp-step-tab'));
-  const panels = Array.from(document.querySelectorAll('.lp-stage-panel'));
+  const copyPanels = Array.from(document.querySelectorAll('.lp-step-copy-panel'));
+  const visualPanels = Array.from(document.querySelectorAll('.lp-stage-panel'));
+  const panels = [...copyPanels, ...visualPanels];
   const stageProgress = document.getElementById('lp-step-progress');
+  const canPinStory = window.matchMedia('(min-width: 861px) and (min-height: 720px)');
+
+  const syncStoryModes = () => {
+    const enabled = !reduceMotion && canPinStory.matches && 'IntersectionObserver' in window;
+    document.body.classList.toggle('lp-scroll-stories', enabled);
+  };
+  syncStoryModes();
+
+  const selectCapability = (index) => {
+    capOptions.forEach((option, optionIndex) => {
+      const active = optionIndex === index;
+      option.classList.toggle('active', active);
+      option.setAttribute('aria-selected', String(active));
+      option.tabIndex = active ? 0 : -1;
+    });
+    capPanels.forEach((panel, panelIndex) => {
+      const active = panelIndex === index;
+      panel.hidden = !active;
+      panel.inert = !active;
+      panel.setAttribute('aria-hidden', String(!active));
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', capOptions[panelIndex].id);
+      panel.tabIndex = active ? 0 : -1;
+      panel.classList.toggle('is-active', active);
+    });
+  };
+  if (capSelector && capOptions.length && capOptions.length === capPanels.length) {
+    document.body.classList.add('lp-cap-selector-enabled');
+    capSelector.setAttribute('role', 'tablist');
+    capSelector.setAttribute('aria-orientation', 'vertical');
+    capOptions.forEach((option) => option.setAttribute('role', 'tab'));
+    selectCapability(0);
+    capOptions.forEach((option, index) => option.addEventListener('click', () => selectCapability(index)));
+    capSelector.addEventListener('keydown', (event) => {
+      const currentIndex = capOptions.indexOf(document.activeElement);
+      if (currentIndex < 0) return;
+      let nextIndex = currentIndex;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % capOptions.length;
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + capOptions.length) % capOptions.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = capOptions.length - 1;
+      else return;
+      event.preventDefault();
+      selectCapability(nextIndex);
+      capOptions[nextIndex].focus();
+    });
+  }
 
   if (menuButton && nav) {
     menuButton.addEventListener('click', () => {
@@ -412,8 +539,9 @@ _LANDING_SCRIPT = r"""
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-pressed', String(active));
     });
-    panels.forEach((panel, i) => {
-      const active = i === index;
+    panels.forEach((panel) => {
+      const panelIndex = Number(panel.dataset.copyPanel ?? panel.dataset.panel);
+      const active = panelIndex === index;
       panel.hidden = !active;
       panel.inert = !active;
       panel.setAttribute('aria-hidden', String(!active));
@@ -423,7 +551,7 @@ _LANDING_SCRIPT = r"""
       stageProgress.style.width = `${(index / Math.max(1, tabs.length - 1)) * 100}%`;
     }
   };
-  if (timeline && tabs.length && panels.length) {
+  if (timeline && tabs.length && copyPanels.length && visualPanels.length) {
     document.body.classList.add('lp-js-enabled');
     showStage(0, true);
     tabs.forEach((tab, index) => tab.addEventListener('click', () => {
@@ -448,7 +576,7 @@ _LANDING_SCRIPT = r"""
           observer.unobserve(entry.target);
         }
       });
-    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
+    }, { threshold: 0.08, rootMargin: '0px 0px 4% 0px' });
     document.querySelectorAll('[data-reveal]').forEach((element) => revealObserver.observe(element));
   }
 
@@ -477,8 +605,14 @@ _LANDING_SCRIPT = r"""
     }
     if (timeline && tabs.length && panels.length && stageProgress) {
       const rect = timeline.getBoundingClientRect();
-      const travel = Math.max(1, rect.height + window.innerHeight);
-      const fraction = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / travel));
+      let fraction;
+      if (document.body.classList.contains('lp-scroll-stories')) {
+        const travel = Math.max(1, timeline.offsetHeight - window.innerHeight);
+        fraction = Math.max(0, Math.min(1, (76 - rect.top) / travel));
+      } else {
+        const travel = Math.max(1, rect.height + window.innerHeight);
+        fraction = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / travel));
+      }
       stageProgress.style.width = `${fraction * 100}%`;
       if (!manualStage) {
         const index = Math.min(tabs.length - 1, Math.floor(fraction * tabs.length));
@@ -489,12 +623,19 @@ _LANDING_SCRIPT = r"""
       const heroTop = hero.getBoundingClientRect().top;
       const drift = Math.max(-8, Math.min(8, -heroTop * 0.012));
       heroArt.style.setProperty('--scroll-drift', `${drift.toFixed(1)}px`);
+      heroArt.style.setProperty('--orb-one-parallax', `${(drift * 0.55).toFixed(1)}px`);
+      heroArt.style.setProperty('--orb-two-parallax', `${(drift * -1.15).toFixed(1)}px`);
+      heroArt.style.setProperty('--aura-parallax', `${(drift * 0.8).toFixed(1)}px`);
     }
     if (!reduceMotion && aboutIllustration && window.innerWidth > 600) {
       const aboutTop = aboutIllustration.getBoundingClientRect().top;
       const distance = window.innerHeight + aboutIllustration.offsetHeight;
       const progress = Math.max(-1, Math.min(1, (window.innerHeight * 0.5 - aboutTop) / distance));
       aboutIllustration.style.setProperty('--about-parallax', `${(progress * 9).toFixed(1)}px`);
+      aboutIllustration.style.setProperty('--paper-back-x', `${(progress * -3).toFixed(1)}px`);
+      aboutIllustration.style.setProperty('--paper-back-y', `${(progress * -12).toFixed(1)}px`);
+      aboutIllustration.style.setProperty('--paper-front-x', `${(progress * 4).toFixed(1)}px`);
+      aboutIllustration.style.setProperty('--paper-front-y', `${(progress * 8).toFixed(1)}px`);
     }
   };
   const onScroll = () => {
@@ -505,7 +646,10 @@ _LANDING_SCRIPT = r"""
     }
   };
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll);
+  window.addEventListener('resize', () => {
+    syncStoryModes();
+    onScroll();
+  });
   onScroll();
 })();
 """

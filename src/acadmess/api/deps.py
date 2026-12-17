@@ -25,6 +25,7 @@ from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.factory import build_retrieval_service
 from acadmess.retrieval.search import RetrievalService
 from acadmess.services.courses import CourseService
+from acadmess.services.groups import StudyGroupService
 from acadmess.services.users import UserService
 from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.base import StorageBackend
@@ -41,6 +42,7 @@ class ApiContainer:
     course_service: CourseService = field(default_factory=CourseService)
     user_service: UserService = field(default_factory=UserService)
     workspace_service: WorkspaceService = field(default_factory=WorkspaceService)
+    group_service: StudyGroupService = field(default_factory=StudyGroupService)
     context_service: ContextService = field(default_factory=ContextService)
     ingestion_service: IngestionService | None = None
     ingestion_worker: IngestionWorker | None = None
@@ -127,16 +129,33 @@ class PortalContext:
         return self.active_workspace is None or self.active_workspace.kind == "university"
 
     @property
+    def can_manage_group(self) -> bool:
+        return (
+            self.active_workspace is not None
+            and self.active_workspace.kind == "group"
+            and self.role == "owner"
+        )
+
+    @property
     def can_edit_courses(self) -> bool:
-        return self.role in {"owner", "admin", "teacher"}
+        return self.role in {"owner", "admin", "teacher", "contributor"}
 
     @property
     def can_create_subject(self) -> bool:
-        return self.role in {"owner", "admin", "teacher"}
+        return self.role in {"owner", "admin", "teacher", "contributor"}
 
     @property
     def include_unpublished(self) -> bool:
-        return self.role in {"owner", "admin", "teacher"}
+        return self.role in {"owner", "admin", "teacher", "contributor"}
+
+    def can_modify_document(self, doc: object) -> bool:
+        """Enforce contributor own-upload protection inside collaborative Study Groups."""
+        if self.role in {"owner", "admin", "teacher"}:
+            return True
+        if self.role == "contributor":
+            uploader_id = getattr(doc, "uploaded_by_user_id", None)
+            return self.user is not None and uploader_id == self.user.id
+        return False
 
     def assert_subject_access(self, subject: Subject | None, *, write: bool = False) -> None:
         """Enforce workspace membership, teacher instructor assignment, and student read-only."""

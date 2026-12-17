@@ -2,7 +2,7 @@
 
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import fitz
@@ -18,6 +18,8 @@ from acadmess.db.models import (
     Document,
     Enrollment,
     IngestionJob,
+    OAuthClient,
+    OAuthToken,
     Page,
     SemesterCourse,
     Subject,
@@ -60,6 +62,8 @@ def _build_portal_env(tmp_path: Path):
         "docs": [],
         "pages": [],
         "jobs": [],
+        "oauth_clients": [],
+        "oauth_tokens": [],
     }
 
     class _FakeScalars:
@@ -168,6 +172,18 @@ def _build_portal_env(tmp_path: Path):
                     vals.extend(v)
                 else:
                     vals.append(v)
+            if "FROM oauth_tokens" in sql:
+                rows = list(state["oauth_tokens"])
+                if "oauth_tokens.user_id =" in sql:
+                    rows = [row for row in rows if row.user_id in vals]
+                if "oauth_tokens.client_id =" in sql:
+                    rows = [row for row in rows if row.client_id in vals]
+                rows = [row for row in rows if not row.revoked]
+                return _FakeScalars(rows)
+            if "FROM oauth_clients" in sql:
+                return _FakeScalars(
+                    [row for row in state["oauth_clients"] if row.client_id in vals]
+                )
             if "FROM subjects" in sql:
                 rows = list(state["subjects"])
                 if "subjects.code =" in sql:
@@ -306,6 +322,10 @@ def _build_portal_env(tmp_path: Path):
                 state["memberships"].append(obj)
             elif isinstance(obj, WorkspaceInviteCode):
                 state["invites"].append(obj)
+            elif isinstance(obj, OAuthClient):
+                state["oauth_clients"].append(obj)
+            elif isinstance(obj, OAuthToken):
+                state["oauth_tokens"].append(obj)
             elif isinstance(obj, Subject):
                 state["subjects"].append(obj)
             elif isinstance(obj, SubjectInstructor):
@@ -432,8 +452,14 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
 
     conn_a = client_a.get("/ui/connect")
     assert conn_a.status_code == 200
-    assert "Connect to ChatGPT or Claude" in conn_a.text
+    assert "Connect your AI assistants" in conn_a.text
     assert "https://acadmess.example.com/mcp/" in conn_a.text
+    assert "ChatGPT" in conn_a.text and "Claude" in conn_a.text
+    assert "Active workspace" in conn_a.text
+    assert "choose specific workspace(s)" in conn_a.text
+    assert "Not connected" in conn_a.text
+    assert "Join a University Semester with Invite Code" not in conn_a.text
+    assert 'id="connect-join-form"' not in conn_a.text
 
     # User A creates personal subject and uploads a PDF
     subj_a = client_a.post("/api/subjects", json={"code": "ML101", "name": "My ML Notes"})
@@ -482,6 +508,61 @@ def test_signup_login_personal_workspace_and_isolation(tmp_path: Path) -> None:
     assert out.status_code == 303
     assert out.headers["location"] == "/login"
     assert client_a.get("/api/subjects").status_code == 401
+
+
+def test_connection_status_and_revoke_are_user_scoped(tmp_path: Path) -> None:
+    app, state = _build_portal_env(tmp_path)
+    alice = TestClient(app)
+    bob = TestClient(app)
+    for client, name, email in (
+        (alice, "Alice", "alice-connect@example.com"),
+        (bob, "Bob", "bob-connect@example.com"),
+    ):
+        response = client.post(
+            "/signup",
+            data={"full_name": name, "email": email, "password": "password123"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+
+    alice_user = next(user for user in state["users"] if user.email == "alice-connect@example.com")
+    alice_workspace = next(
+        workspace for workspace in state["workspaces"] if workspace.owner_user_id == alice_user.id
+    )
+    client_id = "chatgpt-test-client"
+    state["oauth_clients"].append(
+        OAuthClient(client_id=client_id, client_info_json={"client_name": "ChatGPT"})
+    )
+    token = OAuthToken(
+        token_hash="hashed-access-token",
+        refresh_token_hash="hashed-refresh-token",
+        client_id=client_id,
+        user_id=alice_user.id,
+        scopes_json=["mcp"],
+        authorized_workspace_ids_json=[str(alice_workspace.id)],
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+        revoked=False,
+    )
+    state["oauth_tokens"].append(token)
+
+    connected_page = alice.get("/ui/connect")
+    assert connected_page.status_code == 200
+    assert 'data-client-id="chatgpt-test-client"' in connected_page.text
+    assert "Authorized" in connected_page.text
+    assert alice_workspace.name.replace("'", "&#x27;") in connected_page.text
+
+    # A different signed-in user cannot disconnect another user's OAuth grant.
+    denied = bob.post(f"/api/oauth/connections/{client_id}/revoke")
+    assert denied.status_code == 404
+    assert token.revoked is False
+
+    revoked = alice.post(f"/api/oauth/connections/{client_id}/revoke")
+    assert revoked.status_code == 200
+    assert revoked.json() == {"revoked": 1}
+    assert token.revoked is True
+    disconnected_page = alice.get("/ui/connect")
+    assert 'data-client-id="chatgpt-test-client"' not in disconnected_page.text
+    assert "Not connected" in disconnected_page.text
 
 
 def test_university_admin_teacher_and_student_invite_portal(tmp_path: Path) -> None:

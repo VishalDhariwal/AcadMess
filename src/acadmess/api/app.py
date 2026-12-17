@@ -15,6 +15,7 @@ from acadmess.api.inspector_ui import router as ui_router
 from acadmess.api.routes_auth import router as auth_router
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
+from acadmess.api.routes_groups import router as groups_router
 from acadmess.api.routes_oauth import router as oauth_router
 from acadmess.api.routes_workspaces import router as workspaces_router
 from acadmess.auth.oauth_server import AcadmessOAuthProvider
@@ -108,6 +109,7 @@ def create_app(
     app.include_router(courses_router)
     app.include_router(documents_router)
     app.include_router(workspaces_router)
+    app.include_router(groups_router)
     app.include_router(ui_router)
 
     @app.get("/healthz")

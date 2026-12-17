@@ -39,6 +39,7 @@ class QueuedIngestionTask:
     source_storage_key: str
     source_filename: str
     workspace_id: uuid.UUID | None = None
+    uploaded_by_user_id: uuid.UUID | None = None
     render_pages: bool = True
     embed: bool = True
     force: bool = True
@@ -107,6 +108,7 @@ class IngestionWorker:
                         doc_order=task.doc_order,
                         title=task.title,
                         is_published=task.is_published,
+                        uploaded_by_user_id=task.uploaded_by_user_id,
                         parent_document_id=task.parent_document_id,
                         existing_document_id=task.document_id,
                         existing_job_id=task.job_id,

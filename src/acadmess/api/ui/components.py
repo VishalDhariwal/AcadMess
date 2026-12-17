@@ -1,5 +1,8 @@
 """Reusable SaaS App Shell components: Sidebar, Topbar, Modals, and shared UI scripts."""
 
+# HTML and JavaScript templates are intentionally kept as readable markup.
+# ruff: noqa: E501
+
 import html
 import json
 
@@ -28,8 +31,10 @@ def esc(val: object) -> str:
 
 
 def _nav_link(href: str, icon_svg: str, label: str, key: str, active_nav: str) -> str:
-    cls = "nav-link active" if active_nav == key else "nav-link"
-    return f'<a class="{cls}" href="{href}">{icon_svg}<span>{label}</span></a>'
+    is_active = active_nav == key
+    cls = "nav-link active" if is_active else "nav-link"
+    current = ' aria-current="page"' if is_active else ""
+    return f'<a class="{cls}" href="{href}"{current}>{icon_svg}<span>{label}</span></a>'
 
 
 def render_sidebar(
@@ -42,42 +47,30 @@ def render_sidebar(
     is_university_ws = active_ws is not None and active_ws.kind == "university"
     is_uni_admin = (active_ws is None) or (is_university_ws and ctx.role == "admin")
 
-    ws_switcher = ""
-    if ctx.memberships:
-        opts = []
-        for ws, mem in ctx.memberships:
-            selected = "selected" if ctx.active_workspace_id == ws.id else ""
-            if ws.kind == "personal":
-                display_name = (
-                    ctx.user.full_name.strip() if ctx.user and ctx.user.full_name else ws.name
-                )
-                label = f"{display_name} (Personal)"
-            else:
-                label = f"{ws.name} ({mem.role.title()})"
-            opts.append(f'<option value="{ws.id}" {selected}>{esc(label)}</option>')
-        ws_switcher = (
-            '<div class="ws-picker-wrap">'
-            '<form class="ws-picker-form" method="post" action="/portal/switch-workspace">'
-            f'<select class="ws-picker" name="workspace_id" '
-            f'aria-label="Switch workspace" onchange="this.form.submit()">'
-            f'{"".join(opts)}</select></form></div>'
-        )
-    elif active_ws is None:
-        ws_switcher = (
-            '<div class="ws-picker-wrap">'
-            '<div class="ws-picker" style="cursor:default;">Admin Workspace</div>'
-            "</div>"
-        )
-
     primary_nav = "".join(
         [
             _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
             _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
             _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
+            _nav_link("/ui/groups", icon_users(), "Study Groups", "groups", active_nav),
             _nav_link("/ui/connect", icon_link(), "LLM Connection", "connect", active_nav),
             _nav_link("/ui/settings", icon_settings(), "Settings", "settings", active_nav),
         ]
     )
+
+    groups_nav = ""
+    if ctx.user is not None:
+        with ctx.container.session_provider() as session:
+            user_groups = ctx.container.group_service.list_user_groups(session, ctx.user.id)
+        if user_groups:
+            group_links = "".join(
+                _nav_link(f"/ui/groups/{g.id}", icon_users(), g.name, f"group-{g.id}", active_nav)
+                for g, _m in user_groups
+            )
+            groups_nav = (
+                '<div class="nav-section-lbl">My Groups</div>'
+                f'<nav class="nav-list" aria-label="My Study Groups">{group_links}</nav>'
+            )
 
     uni_nav = ""
     if is_university_ws or active_ws is None:
@@ -108,12 +101,18 @@ def render_sidebar(
 
     storage_card = ""
     if quota is not None:
-        fill_color = "#dc2626" if quota.percent_used >= 90 else "#2563eb"
+        is_unlimited = quota.max_storage_bytes <= 0
+        fill_color = "#dc2626" if (not is_unlimited and quota.percent_used >= 90) else "#2563eb"
+        meta_txt = (
+            f"{quota.used_mb} MB used &middot; Unlimited"
+            if is_unlimited
+            else f"{quota.used_mb} MB of {quota.max_mb:g} MB used &middot; {quota.percent_used}%"
+        )
         storage_card = f"""
 <div class="storage-box">
   <div class="storage-title">Storage</div>
   <div class="storage-meta">
-    {quota.used_mb} MB of {quota.max_mb:g} MB used &middot; {quota.percent_used}%
+    {meta_txt}
   </div>
   <div class="progress-track">
     <div class="progress-fill" style="width:{quota.percent_used}%;background:{fill_color};"></div>
@@ -128,10 +127,10 @@ def render_sidebar(
       <span class="brand-mark">{icon_book(18)}</span>
       <span>Acadmess</span>
     </a>
-    {ws_switcher}
     <nav class="nav-list" aria-label="Primary Navigation">
       {primary_nav}
     </nav>
+    {groups_nav}
     {uni_nav}
   </div>
   {storage_card}
@@ -150,7 +149,9 @@ def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
 
     join_item = (
         '<button type="button" class="popover-item" '
-        'onclick="openModal(\'join-invite-modal\')">Join University Workspace...</button>'
+        'onclick="openModal(\'create-group-modal\')">+ Create Study Group...</button>'
+        '<button type="button" class="popover-item" '
+        'onclick="openModal(\'join-invite-modal\')">Join Group / University...</button>'
         if ctx.user is not None
         else ""
     )
@@ -185,12 +186,13 @@ def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
       </div>
     </div>
 
-    <button type="button" class="user-trigger" onclick="togglePopover('user-popover')">
+    <details class="account-menu">
+      <summary class="user-trigger">
       <span class="avatar">{initial}</span>
       <span>{esc(display_name)}</span>
       <span style="color:var(--muted);font-size:0.75rem;">&#9662;</span>
-    </button>
-    <div class="popover" id="user-popover">
+      </summary>
+    <div class="popover" id="user-popover" aria-label="Account menu">
       <div class="popover-hdr">
         <div style="color:var(--text);font-size:0.84rem;">{esc(display_name)}</div>
         <div style="font-weight:500;">{esc(email or 'Local Admin')} &middot; {esc(ctx.role)}</div>
@@ -201,6 +203,7 @@ def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
       <a class="popover-item" href="/docs">REST API Docs</a>
       {logout_item}
     </div>
+    </details>
   </div>
 </header>"""
 
@@ -328,25 +331,87 @@ def render_modals(
     join_modal = ""
     if ctx.user is not None:
         join_modal = """
+<div class="modal-backdrop" id="create-group-modal">
+  <div class="modal-card" style="max-width:440px;">
+    <div class="modal-hdr">
+      <h2 class="modal-title">Create Study Group</h2>
+      <button type="button" class="icon-btn"
+        onclick="closeModal('create-group-modal')">&times;</button>
+    </div>
+    <p style="margin:0 0 12px;font-size:0.86rem;color:var(--muted);">
+      Create a Study Group inside your Personal Account with a 24-hour rotating invite code.
+      Members share only items from their Personal Library.
+    </p>
+    <form id="modal-group-form">
+      <label class="form-label">Group Name</label>
+      <input class="form-input" name="name"
+        placeholder="e.g. Sem 5 Algorithms Prep" minlength="2" maxlength="120" required />
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+        <input type="checkbox" name="is_discoverable" checked />
+        Discoverable in Study Group search
+      </label>
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+        <input type="checkbox" name="is_public" />
+        Public group (anyone can join directly without code/approval)
+      </label>
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+        <input type="checkbox" name="require_publish_approval" />
+        Require leader confirmation before members&apos; notes go Published
+      </label>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
+        <button type="submit" class="btn btn-primary">Create Group</button>
+        <button type="button" class="btn btn-outline"
+          onclick="closeModal('create-group-modal')">Cancel</button>
+        <span id="modal-group-status" class="status-msg"></span>
+      </div>
+    </form>
+  </div>
+</div>
 <div class="modal-backdrop" id="join-invite-modal">
   <div class="modal-card" style="max-width:440px;">
     <div class="modal-hdr">
-      <h2 class="modal-title">Join University Workspace</h2>
+      <h2 class="modal-title">Join Study Group or University</h2>
       <button type="button" class="icon-btn"
         onclick="closeModal('join-invite-modal')">&times;</button>
     </div>
     <p style="margin:0 0 12px;font-size:0.86rem;color:var(--muted);">
-      Enter a student invite code provided by your University Admin
-      to unlock your enrolled semester.
+      Enter a 24-hour Study Group code (<code>GRP-...</code>) or a University student invite code.
     </p>
     <form id="modal-join-form">
-      <label class="form-label">Student Invite Code</label>
-      <input class="form-input" name="code" placeholder="e.g. UNIA-S5-A1B2C3" required />
+      <label class="form-label">Invite Code</label>
+      <input class="form-input" name="code" placeholder="e.g. GRP-A1B2C3D4" required />
       <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
         <button type="submit" class="btn btn-primary">Join Workspace</button>
         <button type="button" class="btn btn-outline"
           onclick="closeModal('join-invite-modal')">Cancel</button>
         <span id="modal-join-status" class="status-msg"></span>
+      </div>
+    </form>
+  </div>
+</div>
+<div class="modal-backdrop" id="share-personal-modal">
+  <div class="modal-card share-personal-dialog" role="dialog" aria-modal="true" aria-labelledby="share-personal-title">
+    <div class="modal-hdr">
+      <h2 class="modal-title" id="share-personal-title">Add from Personal Library</h2>
+      <button type="button" class="icon-btn"
+        aria-label="Close dialog" onclick="closeModal('share-personal-modal')">&times;</button>
+    </div>
+    <p class="share-personal-intro">Choose a whole subject or expand it to select individual files.</p>
+    <p class="share-personal-privacy"><span aria-hidden="true">&#128274;</span><span>Only the selected documents will be shared. Your remaining personal materials stay private.</span></p>
+    <label class="share-personal-search" for="share-personal-search">
+      {icon_search(16)}
+      <input class="form-input" id="share-personal-search" type="search" placeholder="Search subjects or files" autocomplete="off" />
+    </label>
+    <form id="modal-share-personal-form">
+      <div id="share-personal-list" class="share-personal-list" aria-live="polite">
+        Loading your personal subjects...
+      </div>
+      <p class="share-approval-note" id="share-approval-note"></p>
+      <div class="share-personal-actions">
+        <button type="submit" class="btn btn-primary">Share selected materials</button>
+        <button type="button" class="btn btn-outline"
+          onclick="closeModal('share-personal-modal')">Cancel</button>
+        <span id="modal-share-status" class="status-msg" role="status" aria-live="polite"></span>
       </div>
     </form>
   </div>
@@ -465,6 +530,11 @@ function openUploadModal(subjectCode, uni, parentDocId) {{
 function closeAllPopovers() {{
   document.querySelectorAll('.popover.open, .row-menu-pop.open').forEach(p => {{
     p.classList.remove('open');
+    p.setAttribute('aria-hidden', 'true');
+  }});
+  document.querySelectorAll('details.account-menu[open]').forEach(menu => menu.removeAttribute('open'));
+  document.querySelectorAll('[aria-controls][aria-expanded="true"]').forEach(trigger => {{
+    trigger.setAttribute('aria-expanded', 'false');
   }});
 }}
 
@@ -475,6 +545,9 @@ function togglePopover(id) {{
   closeAllPopovers();
   if (!wasOpen) {{
     target.classList.add('open');
+    target.setAttribute('aria-hidden', 'false');
+    const trigger = document.querySelector('[aria-controls="' + id + '"]');
+    if (trigger) trigger.setAttribute('aria-expanded', 'true');
     if (id === 'jobs-popover') loadRecentJobs();
   }}
 }}
@@ -488,6 +561,9 @@ function toggleRowMenu(btn) {{
 }}
 
 document.addEventListener('click', (e) => {{
+  document.querySelectorAll('details.account-menu[open]').forEach(menu => {{
+    if (!menu.contains(e.target)) menu.removeAttribute('open');
+  }});
   if (!e.target.closest('.topbar-right') && !e.target.closest('.row-menu-wrap')) {{
     closeAllPopovers();
   }}
@@ -503,6 +579,7 @@ document.addEventListener('keydown', (e) => {{
     if (inp) {{ inp.focus(); inp.select(); }}
   }} else if (e.key === 'Escape') {{
     closeAllPopovers();
+    document.querySelectorAll('details.account-menu[open]').forEach(menu => menu.removeAttribute('open'));
     document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
   }}
 }});
@@ -833,16 +910,212 @@ if (modalSubjectForm) {{
   }});
 }}
 
+const modalGroupForm = document.getElementById('modal-group-form');
+if (modalGroupForm) {{
+  modalGroupForm.addEventListener('submit', async (e) => {{
+    e.preventDefault();
+    const st = document.getElementById('modal-group-status');
+    const fd = new FormData(e.target);
+    const res = await fetch('/api/groups', {{
+      method: 'POST',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{
+        name: fd.get('name'),
+        is_discoverable: fd.has('is_discoverable'),
+        is_public: fd.has('is_public'),
+        require_publish_approval: fd.has('require_publish_approval')
+      }})
+    }});
+    if (res.ok) {{
+      const g = await res.json();
+      window.location.href = '/ui/groups/' + g.id;
+    }}
+    else {{
+      st.classList.add('err');
+      st.textContent = await res.text();
+    }}
+  }});
+}}
+
+async function openSharePersonalModal(groupId) {{
+  if (groupId) window.ACTIVE_GROUP_ID = groupId;
+  openModal('share-personal-modal');
+  const box = document.getElementById('share-personal-list');
+  const st = document.getElementById('modal-share-status');
+  const search = document.getElementById('share-personal-search');
+  const approvalNote = document.getElementById('share-approval-note');
+  if (st) {{ st.textContent = ''; st.classList.remove('err'); }}
+  if (!box) return;
+  box.textContent = 'Loading your personal subjects...';
+  if (search) search.value = '';
+  if (approvalNote) approvalNote.textContent = window.GROUP_REQUIRE_APPROVAL
+    ? 'New selections will be visible to other members after the group leader approves them.'
+    : 'Selected files will be available to group members after sharing.';
+  try {{
+    const res = await fetch('/api/workspaces/personal/subjects');
+    if (!res.ok) {{ box.textContent = 'Could not load Personal Library subjects. Please try again.'; return; }}
+    const subjects = await res.json();
+    if (!subjects.length) {{ box.textContent = 'No subjects found in your Personal Library yet.'; return; }}
+    box.innerHTML = '';
+    subjects.forEach((subject) => {{
+      const wrap = document.createElement('section');
+      wrap.className = 'share-subject-row';
+      wrap.dataset.searchText = (subject.code + ' ' + subject.name + ' ' + subject.documents.map((doc) => doc.title).join(' ')).toLowerCase();
+      const heading = document.createElement('div');
+      heading.className = 'share-subject-heading';
+      const label = document.createElement('label');
+      const subjectCheck = document.createElement('input');
+      subjectCheck.type = 'checkbox';
+      subjectCheck.name = 'subj_ids';
+      subjectCheck.value = subject.id;
+      subjectCheck.disabled = !subject.documents.length;
+      const subjectTitle = document.createElement('span');
+      subjectTitle.className = 'share-subject-title';
+      subjectTitle.textContent = subject.code + ' — ' + subject.name + ' (' + subject.documents.length + ')';
+      label.append(subjectCheck, subjectTitle);
+      heading.append(label);
+
+      const documentList = document.createElement('div');
+      documentList.className = 'share-document-list';
+      subject.documents.forEach((doc) => {{
+        const row = document.createElement('label');
+        row.className = 'share-document-row';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.name = 'doc_ids';
+        check.value = doc.id;
+        check.dataset.subjectId = subject.id;
+        const shared = (window.GROUP_SHARED_DOCUMENTS || {{}})[doc.id];
+        check.disabled = Boolean(shared);
+        const title = document.createElement('span');
+        title.textContent = doc.title + (doc.total_pages ? ' · ' + doc.total_pages + ' pages' : '');
+        row.append(check, title);
+        if (shared) {{
+          row.classList.add('is-shared');
+          const state = document.createElement('span');
+          state.className = 'share-document-status';
+          state.textContent = shared.approved ? 'Already shared' : 'Pending approval';
+          row.append(state);
+        }} else if (window.GROUP_REQUIRE_APPROVAL) {{
+          const state = document.createElement('span');
+          state.className = 'share-document-status needs-approval';
+          state.textContent = 'Leader approval';
+          row.append(state);
+        }}
+        check.addEventListener('change', () => {{
+          const available = Array.from(documentList.querySelectorAll('input[name="doc_ids"]:not(:disabled)'));
+          const checked = available.filter((input) => input.checked);
+          subjectCheck.checked = available.length > 0 && checked.length === available.length;
+          subjectCheck.indeterminate = checked.length > 0 && checked.length < available.length;
+        }});
+        documentList.append(row);
+      }});
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'share-subject-toggle';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.textContent = subject.documents.length ? 'Show files' : 'No ready files';
+      toggle.disabled = !subject.documents.length;
+      toggle.addEventListener('click', () => {{
+        const open = documentList.classList.toggle('open');
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.textContent = open ? 'Hide files' : 'Show files';
+      }});
+      heading.append(toggle);
+      subjectCheck.addEventListener('change', () => {{
+        documentList.querySelectorAll('input[name="doc_ids"]:not(:disabled)').forEach((input) => {{ input.checked = subjectCheck.checked; }});
+        subjectCheck.indeterminate = false;
+      }});
+      wrap.append(heading, documentList);
+      box.append(wrap);
+    }});
+  }} catch (error) {{
+    box.textContent = 'Could not load Personal Library subjects. Please try again.';
+  }}
+}}
+
+const modalShareForm = document.getElementById('modal-share-personal-form');
+if (modalShareForm) {{
+  document.getElementById('share-personal-search')?.addEventListener('input', (event) => {{
+    const query = event.currentTarget.value.trim().toLowerCase();
+    document.querySelectorAll('#share-personal-list .share-subject-row').forEach((row) => {{
+      row.hidden = !row.dataset.searchText.includes(query);
+    }});
+  }});
+  modalShareForm.addEventListener('submit', async (e) => {{
+    e.preventDefault();
+    const st = document.getElementById('modal-share-status');
+    const fd = new FormData(e.target);
+    const subjectIds = fd.getAll('subj_ids');
+    const selectedSubjects = new Set(subjectIds);
+    // A selected subject already means "share all ready files in this subject".
+    // Omit its checked child boxes to avoid sending the same documents twice
+    // and keep whole-subject selections independent of the per-file limit.
+    const docIds = Array.from(document.querySelectorAll(
+      '#share-personal-list input[name="doc_ids"]:checked'
+    ))
+      .filter((input) => !selectedSubjects.has(input.dataset.subjectId))
+      .map((input) => input.value);
+    if (!subjectIds.length && !docIds.length) {{
+      st.classList.add('err');
+      st.textContent = 'Select at least one subject or file.';
+      return;
+    }}
+    const targetGid = window.ACTIVE_GROUP_ID;
+    if (!targetGid) {{
+      st.classList.add('err');
+      st.textContent = 'Group ID missing.';
+      return;
+    }}
+    st.classList.remove('err');
+    st.textContent = 'Adding...';
+    const submit = modalShareForm.querySelector('button[type="submit"]');
+    if (submit) {{ submit.disabled = true; submit.textContent = 'Sharing…'; }}
+    try {{
+      const res = await fetch('/api/groups/' + targetGid + '/items', {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{ subject_ids: subjectIds, document_ids: docIds }})
+      }});
+      if (res.ok) {{ location.reload(); return; }}
+      st.classList.add('err');
+      st.textContent = await res.text();
+    }} catch (error) {{
+      st.classList.add('err');
+      st.textContent = 'Could not share selected materials. Check your connection and try again.';
+    }} finally {{
+      if (submit) {{ submit.disabled = false; submit.textContent = 'Share selected materials'; }}
+    }}
+  }});
+}}
+
 const modalJoinForm = document.getElementById('modal-join-form');
 if (modalJoinForm) {{
   modalJoinForm.addEventListener('submit', async (e) => {{
     e.preventDefault();
     const st = document.getElementById('modal-join-status');
     const fd = new FormData(e.target);
+    const code = String(fd.get('code') || '').trim();
+    if (code.toUpperCase().startsWith('GRP-')) {{
+      const res = await fetch('/api/groups/join-code', {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{ code }})
+      }});
+      if (res.ok) {{
+        const g = await res.json();
+        window.location.href = '/ui/groups/' + g.id;
+      }} else {{
+        st.classList.add('err');
+        st.textContent = await res.text();
+      }}
+      return;
+    }}
     const res = await fetch('/api/workspaces/join-invite', {{
       method: 'POST',
       headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{ code: fd.get('code') }})
+      body: JSON.stringify({{ code }})
     }});
     if (res.ok) {{ window.location.href = '/app'; }}
     else {{
@@ -873,13 +1146,16 @@ async function deleteDoc(docId, title) {{
   else alert(await res.text());
 }}
 
-function copyMcpUrl() {{
+async function copyMcpUrl() {{
   const el = document.getElementById('mcp-endpoint-url');
   const msg = document.getElementById('copy-mcp-msg');
   if (!el) return;
-  navigator.clipboard?.writeText(el.textContent).then(() => {{
-    if (msg) msg.textContent = 'Copied!';
-  }});
+  try {{
+    await navigator.clipboard.writeText(el.textContent.trim());
+    if (msg) {{ msg.classList.remove('err'); msg.textContent = 'Copied'; }}
+  }} catch (error) {{
+    if (msg) {{ msg.classList.add('err'); msg.textContent = 'Copy was blocked by your browser'; }}
+  }}
 }}
 {extra_script}
 </script>

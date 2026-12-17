@@ -131,6 +131,16 @@ def load_portal_snapshot(
         if active_ws is not None:
             snap.quota = container.workspace_service.get_quota_usage(session, active_ws.id)
 
+        if active_ws is not None and active_ws.kind == "group":
+            snap.members = list(
+                session.execute(
+                    select(WorkspaceMembership, User)
+                    .join(User, WorkspaceMembership.user_id == User.id)
+                    .where(WorkspaceMembership.workspace_id == active_ws.id)
+                    .order_by(WorkspaceMembership.role, User.email)
+                ).all()
+            )
+
         if include_uni_admin_lists and show_uni_admin and active_ws is not None:
             snap.members = list(
                 session.execute(

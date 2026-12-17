@@ -28,7 +28,7 @@ class BearerAuthMiddleware:
         if (
             path in {"/", "/healthz", "/ui", "/dashboard"}
             or path == "/app"
-            or path in {"/login", "/signup", "/logout"}
+            or path in {"/login", "/signup", "/logout", "/join"}
             or path.startswith("/portal/")
             or path.startswith("/admin/")
             or path.startswith("/oauth/")

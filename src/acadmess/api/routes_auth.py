@@ -2,10 +2,13 @@
 
 import html
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
 
 from acadmess.api.deps import (
     WORKSPACE_COOKIE_NAME,
@@ -14,7 +17,12 @@ from acadmess.api.deps import (
     resolve_portal_context,
 )
 from acadmess.api.ui.icons import icon_book
-from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, create_admin_session_token
+from acadmess.auth.admin_sessions import (
+    ADMIN_COOKIE_NAME,
+    create_admin_session_token,
+    verify_admin_session_token,
+)
+from acadmess.db.models import StudyGroup, StudyGroupInvite, Workspace, WorkspaceInviteCode
 
 router = APIRouter(tags=["portal-auth"])
 
@@ -358,17 +366,31 @@ def portal_signup_submit(
                     email=email,
                     password=password,
                     full_name=full_name,
-                    role="student" if cleaned_code else "personal",
+                    role="personal",
                 )
                 personal_ws = container.workspace_service.ensure_personal_workspace(
                     session, user, settings=container.settings
                 )
                 selected_ws_id = personal_ws.id
                 if cleaned_code:
-                    mem = container.workspace_service.redeem_student_invite_code(
-                        session, code=cleaned_code, user=user
+                    grp_inv = session.scalar(
+                        select(StudyGroupInvite).where(
+                            StudyGroupInvite.code == cleaned_code.upper()
+                        )
                     )
-                    selected_ws_id = mem.workspace_id
+                    if grp_inv is not None:
+                        grp, _gm = container.group_service.join_by_code(
+                            session, code=cleaned_code, user=user
+                        )
+                        if target == "/app":
+                            target = f"/ui/groups/{grp.id}"
+                    else:
+                        mem = container.workspace_service.redeem_invite_code(
+                            session, code=cleaned_code, user=user
+                        )
+                        if mem.role == "student":
+                            user.role = "student"
+                        selected_ws_id = mem.workspace_id
             except ValueError as exc:
                 code_status = (
                     status.HTTP_409_CONFLICT
@@ -414,6 +436,191 @@ def portal_logout() -> RedirectResponse:
     resp = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     resp.delete_cookie(ADMIN_COOKIE_NAME)
     resp.delete_cookie(WORKSPACE_COOKIE_NAME)
+    return resp
+
+
+def _resolve_join_invite(container: ContainerDep, code: str) -> tuple[str | None, str | None]:
+    """Return (target_name, error_message) for a join-link preview without leaking content."""
+    cleaned = code.strip().upper()
+    if not cleaned:
+        return None, "Invite code is missing."
+    with container.session_provider() as session:
+        grp_inv = session.scalar(
+            select(StudyGroupInvite).where(StudyGroupInvite.code == cleaned)
+        )
+        if grp_inv is not None:
+            if not grp_inv.is_active:
+                return None, "Invite code is invalid or inactive."
+            now = datetime.now(UTC)
+            exp = (
+                grp_inv.expires_at.replace(tzinfo=UTC)
+                if grp_inv.expires_at.tzinfo is None
+                else grp_inv.expires_at
+            )
+            if exp <= now:
+                return None, "This group invite code has expired — ask a member for today's code."
+            grp = session.scalar(select(StudyGroup).where(StudyGroup.id == grp_inv.group_id))
+            if grp is None or not grp.is_active:
+                return None, "Target study group is inactive."
+            return grp.name, None
+
+        inv = session.scalar(
+            select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned)
+        )
+        if inv is None or not inv.is_active:
+            return None, "Invite code is invalid or inactive."
+        now = datetime.now(UTC)
+        if inv.expires_at is not None:
+            exp = (
+                inv.expires_at.replace(tzinfo=UTC)
+                if inv.expires_at.tzinfo is None
+                else inv.expires_at
+            )
+            if exp <= now:
+                return None, "This invite code has expired — ask a member for today's code."
+        if inv.max_uses is not None and inv.used_count >= inv.max_uses:
+            return None, "This invite code has reached its usage limit."
+        ws = session.scalar(select(Workspace).where(Workspace.id == inv.workspace_id))
+        if ws is None or not ws.is_active:
+            return None, "Target workspace is inactive."
+        return ws.name, None
+
+
+@router.get("/join", response_class=HTMLResponse)
+def portal_join_page(
+    request: Request,
+    container: ContainerDep,
+    code: str = Query(default=""),
+) -> HTMLResponse:
+    cleaned = code.strip().upper()
+    ws_name, err = _resolve_join_invite(container, cleaned)
+    cookie = request.cookies.get(ADMIN_COOKIE_NAME)
+    claims = (
+        verify_admin_session_token(cookie, container.settings.session_secret)
+        if cookie
+        else None
+    )
+
+    if err or ws_name is None:
+        return HTMLResponse(
+            content=_render_auth_shell(
+                page_title="Join Workspace",
+                pill="Study Group / Workspace Invite",
+                heading="Invite Link Unavailable",
+                subtitle="This invite link cannot be used right now.",
+                error=err or "Invalid invite code.",
+                form_html=(
+                    '<a href="/app" style="color:var(--accent);font-weight:600;">'
+                    "Go to Dashboard</a>"
+                ),
+                footer_html='Need a new account? <a href="/signup">Sign up</a>',
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if claims is not None:
+        form_html = f"""
+<form method="post" action="/join">
+  <input type="hidden" name="code" value="{html.escape(cleaned)}" />
+  <button type="submit" class="primary">Join &amp; Open {html.escape(ws_name)}</button>
+</form>"""
+        return HTMLResponse(
+            content=_render_auth_shell(
+                page_title=f"Join {ws_name}",
+                pill="Workspace Invitation",
+                heading=f"Join {ws_name}",
+                subtitle="You're signed in. Confirm below to join and access shared materials.",
+                form_html=form_html,
+                footer_html='<a href="/app">Cancel and return to dashboard</a>',
+            )
+        )
+
+    next_join = quote(f"/join?code={cleaned}", safe="")
+    form_html = f"""
+<div style="display:flex;flex-direction:column;gap:10px;">
+  <a href="/signup?code={quote(cleaned, safe='')}"
+    style="display:block;text-align:center;padding:10px;border-radius:8px;
+           background:var(--accent);color:#fff;font-weight:600;text-decoration:none;">
+    Create Free Account &amp; Join
+  </a>
+  <a href="/login?next={next_join}"
+    style="display:block;text-align:center;padding:10px;border-radius:8px;
+           border:1px solid var(--border);color:var(--text);font-weight:600;text-decoration:none;">
+    Already have an account? Sign in to join
+  </a>
+</div>"""
+    return HTMLResponse(
+        content=_render_auth_shell(
+            page_title=f"Join {ws_name}",
+            pill="Workspace Invitation",
+            heading=f"You're invited to {ws_name}",
+            subtitle=(
+                "Sign in with your existing Acadmess account or create a free account to join."
+            ),
+            form_html=form_html,
+            footer_html='<a href="/">Back to Acadmess</a>',
+        )
+    )
+
+
+@router.post("/join", response_model=None)
+def portal_join_submit(
+    request: Request,
+    container: ContainerDep,
+    code: Annotated[str, Form(...)],
+) -> HTMLResponse | RedirectResponse:
+    ctx = resolve_portal_context(request, container)
+    if ctx.user is None:
+        return RedirectResponse(
+            url=f"/login?next={quote(f'/join?code={code.strip()}', safe='')}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    redirect_url = "/app"
+    target_ws_id: uuid.UUID | None = None
+    with container.session_provider() as session:
+        user = container.user_service.get_by_id(session, ctx.user.id)
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+        try:
+            grp_inv = session.scalar(
+                select(StudyGroupInvite).where(
+                    StudyGroupInvite.code == code.strip().upper()
+                )
+            )
+            if grp_inv is not None:
+                grp, _gm = container.group_service.join_by_code(
+                    session, code=code, user=user
+                )
+                redirect_url = f"/ui/groups/{grp.id}"
+            else:
+                mem = container.workspace_service.redeem_invite_code(
+                    session, code=code, user=user
+                )
+                target_ws_id = mem.workspace_id
+        except ValueError as exc:
+            return HTMLResponse(
+                content=_render_auth_shell(
+                    page_title="Join Workspace",
+                    pill="Workspace Invitation",
+                    heading="Could not join workspace",
+                    subtitle="Check the invite code and try again.",
+                    error=str(exc),
+                    form_html='<a href="/app">Return to dashboard</a>',
+                    footer_html="",
+                ),
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+    resp = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+    if target_ws_id is not None:
+        resp.set_cookie(
+            key=WORKSPACE_COOKIE_NAME,
+            value=str(target_ws_id),
+            httponly=True,
+            samesite="lax",
+            secure=(container.settings.env_mode == "production"),
+            max_age=43200,
+        )
     return resp
 
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import PortalUiDep
 from acadmess.api.ui.components import esc, render_app_shell
-from acadmess.api.ui.data import PortalSnapshot, load_portal_snapshot
+from acadmess.api.ui.data import PortalSnapshot, is_doc_published, load_portal_snapshot
 from acadmess.api.ui.icons import icon_book, icon_layers, icon_plus, icon_upload
 from acadmess.api.ui.pages_portal import _MATERIALS_FILTER_JS, _render_materials_card
 from acadmess.db.models import CourseUnit, Document, Subject
@@ -81,6 +81,35 @@ def subject_detail_page(
     )
 
     actions: list[str] = []
+    if (
+        ctx.can_edit_courses
+        and ctx.active_workspace is not None
+        and ctx.active_workspace.kind == "personal"
+    ):
+        latest_by_group = {}
+        for doc in subj_docs:
+            if not ctx.can_modify_document(doc):
+                continue
+            version_group = getattr(doc, "version_group_id", None) or doc.id
+            previous = latest_by_group.get(version_group)
+            if previous is None or getattr(doc, "version_number", 1) > getattr(
+                previous, "version_number", 1
+            ):
+                latest_by_group[version_group] = doc
+        latest_docs = list(latest_by_group.values())
+        if latest_docs:
+            published_count = sum(1 for doc in latest_docs if is_doc_published(doc))
+            publish_target = published_count != len(latest_docs)
+            publish_label = (
+                "Publish to ChatGPT" if publish_target else "Unpublish from ChatGPT"
+            )
+            doc_ids = esc(json.dumps([str(doc.id) for doc in latest_docs]))
+            actions.append(
+                f'<button type="button" class="btn btn-outline" '
+                f'data-document-ids="{doc_ids}" '
+                f'data-publish-target="{"true" if publish_target else "false"}" '
+                f'onclick="toggleSubjectPublished(this)">{publish_label}</button>'
+            )
     if ctx.can_edit_courses:
         actions.append(
             f'<button type="button" class="btn btn-primary" '

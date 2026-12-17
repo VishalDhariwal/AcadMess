@@ -17,12 +17,13 @@ from acadmess.db.models import (
     User,
     Workspace,
     WorkspaceInviteCode,
+    WorkspaceJoinRequest,
     WorkspaceMembership,
 )
 from acadmess.services.users import UserService
 
-VALID_WORKSPACE_ROLES = {"owner", "admin", "teacher", "student"}
-VALID_WORKSPACE_KINDS = {"personal", "university"}
+VALID_WORKSPACE_ROLES = {"owner", "admin", "teacher", "student", "contributor"}
+VALID_WORKSPACE_KINDS = {"personal", "university", "group"}
 
 
 class QuotaExceededError(ValueError):
@@ -50,12 +51,14 @@ class QuotaUsage:
 
     @property
     def max_mb(self) -> float:
+        if self.max_storage_bytes <= 0:
+            return 0.0
         return round(self.max_storage_bytes / (1024 * 1024), 2)
 
     @property
     def percent_used(self) -> int:
         if self.max_storage_bytes <= 0:
-            return 100
+            return 0
         return min(100, int((self.used_bytes * 100) / self.max_storage_bytes))
 
 
@@ -88,6 +91,9 @@ class WorkspaceService:
         kind: str = "personal",
         slug: str | None = None,
         owner_user_id: uuid.UUID | None = None,
+        is_discoverable: bool | None = None,
+        is_public: bool = False,
+        require_publish_approval: bool = False,
         settings: Settings | None = None,
     ) -> Workspace:
         if kind not in VALID_WORKSPACE_KINDS:
@@ -99,11 +105,16 @@ class WorkspaceService:
             max_bytes = cfg.default_personal_max_storage_bytes
             max_docs = cfg.default_personal_max_documents
             max_pages = cfg.default_personal_max_pages
+        elif kind == "group":
+            max_bytes = cfg.default_group_max_storage_bytes
+            max_docs = cfg.default_group_max_documents
+            max_pages = cfg.default_group_max_pages
         else:
             max_bytes = cfg.default_university_max_storage_bytes
             max_docs = cfg.default_university_max_documents
             max_pages = cfg.default_university_max_pages
 
+        discoverable = (kind == "group") if is_discoverable is None else is_discoverable
         ws = Workspace(
             slug=ws_slug,
             name=name.strip(),
@@ -113,6 +124,9 @@ class WorkspaceService:
             max_documents=max_docs,
             max_pages=max_pages,
             is_active=True,
+            is_discoverable=discoverable,
+            is_public=is_public,
+            require_publish_approval=require_publish_approval,
         )
         session.add(ws)
         session.flush()
@@ -240,7 +254,7 @@ class WorkspaceService:
         res = session.execute(stmt)
         if res is None:
             return []
-        return [(ws, mem) for ws, mem in res.all()]
+        return [(ws, mem) for ws, mem in res.all() if ws.kind != "group"]
 
     def assign_subject_instructor(
         self,
@@ -324,7 +338,338 @@ class WorkspaceService:
         session.flush()
         return invite
 
-    def redeem_student_invite_code(
+    def create_study_group(
+        self,
+        session: Session,
+        *,
+        name: str,
+        owner: User,
+        is_discoverable: bool = True,
+        is_public: bool = False,
+        require_publish_approval: bool = False,
+        settings: Settings | None = None,
+    ) -> tuple[Workspace, WorkspaceInviteCode]:
+        """Create a shared Study Group workspace and its initial 24-hour invite code."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("Group name cannot be empty.")
+        cfg = settings or get_settings()
+        existing_owned = len(
+            list(
+                session.scalars(
+                    select(Workspace).where(
+                        Workspace.kind == "group",
+                        Workspace.owner_user_id == owner.id,
+                        Workspace.is_active.is_(True),
+                    )
+                ).all()
+            )
+        )
+        if existing_owned >= cfg.max_groups_per_user:
+            raise ValueError(
+                f"You can create up to {cfg.max_groups_per_user} active study groups."
+            )
+        ws = self.create_workspace(
+            session,
+            name=cleaned,
+            kind="group",
+            owner_user_id=owner.id,
+            is_discoverable=is_discoverable,
+            is_public=is_public,
+            require_publish_approval=require_publish_approval,
+            settings=cfg,
+        )
+        self.assign_member(
+            session,
+            workspace_id=ws.id,
+            user_id=owner.id,
+            role="owner",
+            status="active",
+        )
+        invite = self.get_or_rotate_group_invite_code(
+            session,
+            workspace_id=ws.id,
+            actor_user_id=owner.id,
+            force_refresh=True,
+            settings=cfg,
+        )
+        return ws, invite
+
+    def get_or_rotate_group_invite_code(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        actor_user_id: uuid.UUID | None = None,
+        force_refresh: bool = False,
+        settings: Settings | None = None,
+    ) -> WorkspaceInviteCode:
+        """Return active 24h group invite code, auto-rotating if missing/expired or forced."""
+        ws = self.get_workspace(session, workspace_id=workspace_id)
+        if ws is None or ws.kind != "group" or not ws.is_active:
+            raise ValueError("Active study group workspace not found.")
+
+        now = datetime.now(UTC)
+        active_codes = list(
+            session.scalars(
+                select(WorkspaceInviteCode)
+                .where(
+                    WorkspaceInviteCode.workspace_id == ws.id,
+                    WorkspaceInviteCode.role == "contributor",
+                    WorkspaceInviteCode.is_active.is_(True),
+                )
+                .order_by(WorkspaceInviteCode.created_at.desc())
+            ).all()
+        )
+        if not force_refresh and active_codes:
+            latest = active_codes[0]
+            if latest.expires_at is not None:
+                exp = (
+                    latest.expires_at.replace(tzinfo=UTC)
+                    if latest.expires_at.tzinfo is None
+                    else latest.expires_at
+                )
+                if exp > now:
+                    return latest
+
+        for old in active_codes:
+            old.is_active = False
+
+        cfg = settings or get_settings()
+        ttl_hours = max(1, cfg.group_invite_ttl_hours)
+        raw_code = f"GRP-{secrets.token_hex(4).upper()}"
+        invite = WorkspaceInviteCode(
+            workspace_id=ws.id,
+            code=raw_code,
+            role="contributor",
+            program=None,
+            semester=None,
+            max_uses=None,
+            used_count=0,
+            expires_at=now + timedelta(hours=ttl_hours),
+            is_active=True,
+            created_by_user_id=actor_user_id,
+        )
+        session.add(invite)
+        session.flush()
+        return invite
+
+    def remove_group_member(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> None:
+        ws = self.get_workspace(session, workspace_id=workspace_id)
+        if ws is None or ws.kind != "group":
+            raise ValueError("Study group workspace not found.")
+        mem = session.scalar(
+            select(WorkspaceMembership).where(
+                WorkspaceMembership.workspace_id == ws.id,
+                WorkspaceMembership.user_id == user_id,
+            )
+        )
+        if mem is None:
+            raise ValueError("Member not found in study group.")
+        if mem.role == "owner":
+            raise ValueError("Cannot remove the group leader.")
+        session.delete(mem)
+        session.flush()
+
+    def update_group_settings(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        name: str | None = None,
+        is_discoverable: bool | None = None,
+        is_public: bool | None = None,
+        require_publish_approval: bool | None = None,
+    ) -> Workspace:
+        ws = self.get_workspace(session, workspace_id=workspace_id)
+        if ws is None or ws.kind != "group":
+            raise ValueError("Study group workspace not found.")
+        if name is not None:
+            cleaned = name.strip()
+            if not cleaned:
+                raise ValueError("Group name cannot be empty.")
+            ws.name = cleaned
+        if is_discoverable is not None:
+            ws.is_discoverable = is_discoverable
+        if is_public is not None:
+            ws.is_public = is_public
+        if require_publish_approval is not None:
+            ws.require_publish_approval = require_publish_approval
+        session.flush()
+        return ws
+
+    def search_groups(
+        self,
+        session: Session,
+        *,
+        query: str,
+        user_id: uuid.UUID,
+        limit: int = 20,
+    ) -> list[dict[str, object]]:
+        """Search discoverable active Study Groups by name without leaking content."""
+        q = query.strip().lower()
+        groups = list(
+            session.scalars(
+                select(Workspace)
+                .where(
+                    Workspace.kind == "group",
+                    Workspace.is_active.is_(True),
+                    Workspace.is_discoverable.is_(True),
+                )
+                .order_by(Workspace.created_at.desc())
+            ).all()
+        )
+        if q:
+            groups = [g for g in groups if q in g.name.lower() or q in g.slug.lower()]
+        groups = groups[:limit]
+
+        user_memberships = {
+            ws.id: mem
+            for ws, mem in self.list_user_workspaces(session, user_id, active_only=True)
+        }
+        pending_ws_ids = {
+            r.workspace_id
+            for r in session.scalars(
+                select(WorkspaceJoinRequest).where(
+                    WorkspaceJoinRequest.user_id == user_id,
+                    WorkspaceJoinRequest.status == "pending",
+                )
+            ).all()
+        }
+        out: list[dict[str, object]] = []
+        for g in groups:
+            m_count = len(
+                list(
+                    session.scalars(
+                        select(WorkspaceMembership).where(
+                            WorkspaceMembership.workspace_id == g.id,
+                            WorkspaceMembership.status == "active",
+                        )
+                    ).all()
+                )
+            )
+            s_count = len(
+                list(
+                    session.scalars(
+                        select(Subject).where(Subject.workspace_id == g.id)
+                    ).all()
+                )
+            )
+            out.append(
+                {
+                    "id": g.id,
+                    "name": g.name,
+                    "slug": g.slug,
+                    "is_public": bool(getattr(g, "is_public", False)),
+                    "member_count": m_count,
+                    "subject_count": s_count,
+                    "already_member": g.id in user_memberships,
+                    "has_pending_request": g.id in pending_ws_ids,
+                }
+            )
+        return out
+
+    def join_public_group(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        user: User,
+    ) -> WorkspaceMembership:
+        ws = self.get_workspace(session, workspace_id=workspace_id)
+        if ws is None or ws.kind != "group" or not ws.is_active:
+            raise ValueError("Study group not found.")
+        if not getattr(ws, "is_public", False):
+            raise ValueError("This group is private — join with a 24h code or request access.")
+        return self.assign_member(
+            session,
+            workspace_id=ws.id,
+            user_id=user.id,
+            role="contributor",
+            program=None,
+            current_semester=None,
+            status="active",
+        )
+
+    def request_join_group(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        user: User,
+        message: str | None = None,
+    ) -> WorkspaceJoinRequest:
+        ws = self.get_workspace(session, workspace_id=workspace_id)
+        if ws is None or ws.kind != "group" or not ws.is_active:
+            raise ValueError("Study group not found.")
+        existing_mem = session.scalar(
+            select(WorkspaceMembership).where(
+                WorkspaceMembership.workspace_id == ws.id,
+                WorkspaceMembership.user_id == user.id,
+            )
+        )
+        if existing_mem is not None and existing_mem.status == "active":
+            raise ValueError("You are already a member of this group.")
+        req = session.scalar(
+            select(WorkspaceJoinRequest).where(
+                WorkspaceJoinRequest.workspace_id == ws.id,
+                WorkspaceJoinRequest.user_id == user.id,
+            )
+        )
+        if req is None:
+            req = WorkspaceJoinRequest(
+                workspace_id=ws.id,
+                user_id=user.id,
+                status="pending",
+                message=message.strip() if message else None,
+            )
+            session.add(req)
+        else:
+            req.status = "pending"
+            req.message = message.strip() if message else None
+            req.reviewed_by_user_id = None
+        session.flush()
+        return req
+
+    def review_join_request(
+        self,
+        session: Session,
+        *,
+        workspace_id: uuid.UUID,
+        request_id: uuid.UUID,
+        reviewer: User,
+        approve: bool,
+    ) -> WorkspaceJoinRequest:
+        req = session.scalar(
+            select(WorkspaceJoinRequest).where(
+                WorkspaceJoinRequest.id == request_id,
+                WorkspaceJoinRequest.workspace_id == workspace_id,
+            )
+        )
+        if req is None:
+            raise ValueError("Join request not found.")
+        req.status = "approved" if approve else "rejected"
+        req.reviewed_by_user_id = reviewer.id
+        if approve:
+            self.assign_member(
+                session,
+                workspace_id=workspace_id,
+                user_id=req.user_id,
+                role="contributor",
+                program=None,
+                current_semester=None,
+                status="active",
+            )
+        session.flush()
+        return req
+
+    def redeem_invite_code(
         self,
         session: Session,
         *,
@@ -332,15 +677,15 @@ class WorkspaceService:
         user: User,
         elective_subject_ids: list[uuid.UUID] | None = None,
     ) -> WorkspaceMembership:
-        """Validate a student invite code, join the university workspace, and sync enrollments."""
+        """Validate a university student or 24h group invite code and join the workspace."""
         cleaned = code.strip().upper()
         invite = session.scalar(
             select(WorkspaceInviteCode).where(WorkspaceInviteCode.code == cleaned)
         )
         if invite is None or not invite.is_active:
             raise ValueError("Invite code is invalid or inactive.")
-        if invite.role != "student":
-            raise ValueError("Invite code is only valid for student enrollment.")
+        if invite.role not in {"student", "contributor"}:
+            raise ValueError("Invite code role is not supported.")
         now = datetime.now(UTC)
         if invite.expires_at is not None:
             exp = (
@@ -349,15 +694,30 @@ class WorkspaceService:
                 else invite.expires_at
             )
             if exp <= now:
+                if invite.role == "contributor":
+                    raise ValueError(
+                        "This group invite code has expired — ask a group member for today's code."
+                    )
                 raise ValueError("Invite code has expired.")
         if invite.max_uses is not None and invite.used_count >= invite.max_uses:
             raise ValueError("Invite code has reached its maximum usage limit.")
 
         ws = self.get_workspace(session, workspace_id=invite.workspace_id)
         if ws is None or not ws.is_active:
-            raise ValueError("Target university workspace is inactive.")
+            raise ValueError("Target workspace is inactive.")
 
         invite.used_count += 1
+        if ws.kind == "group" or invite.role == "contributor":
+            return self.assign_member(
+                session,
+                workspace_id=ws.id,
+                user_id=user.id,
+                role="contributor",
+                program=None,
+                current_semester=None,
+                status="active",
+            )
+
         membership = self.assign_member(
             session,
             workspace_id=ws.id,
@@ -367,15 +727,32 @@ class WorkspaceService:
             current_semester=invite.semester,
             status="active",
         )
-        self.user_service.sync_testing_enrollments(
+        if invite.program and invite.semester is not None:
+            self.user_service.sync_testing_enrollments(
+                session,
+                user=user,
+                university=ws.name,
+                program=invite.program,
+                semester=invite.semester,
+                elective_subject_ids=elective_subject_ids,
+            )
+        return membership
+
+    def redeem_student_invite_code(
+        self,
+        session: Session,
+        *,
+        code: str,
+        user: User,
+        elective_subject_ids: list[uuid.UUID] | None = None,
+    ) -> WorkspaceMembership:
+        """Backwards-compatible alias delegating to ``redeem_invite_code``."""
+        return self.redeem_invite_code(
             session,
+            code=code,
             user=user,
-            university=ws.name,
-            program=invite.program,
-            semester=invite.semester,
             elective_subject_ids=elective_subject_ids,
         )
-        return membership
 
     def get_quota_usage(self, session: Session, workspace_id: uuid.UUID) -> QuotaUsage:
         ws = self.get_workspace(session, workspace_id=workspace_id)
@@ -433,15 +810,18 @@ class WorkspaceService:
             )
 
         usage = self.get_quota_usage(session, workspace_id)
-        if usage.used_documents + 1 > usage.max_documents:
+        if usage.max_documents > 0 and usage.used_documents + 1 > usage.max_documents:
             raise QuotaExceededError(
                 f"Workspace document limit reached ({usage.max_documents} documents)."
             )
-        if usage.used_bytes + incoming_bytes > usage.max_storage_bytes:
+        if (
+            usage.max_storage_bytes > 0
+            and usage.used_bytes + incoming_bytes > usage.max_storage_bytes
+        ):
             raise QuotaExceededError(
                 f"Workspace storage limit exceeded ({usage.max_mb} MB max)."
             )
-        if usage.used_pages >= usage.max_pages:
+        if usage.max_pages > 0 and usage.used_pages >= usage.max_pages:
             raise QuotaExceededError(
                 f"Workspace page limit reached ({usage.max_pages} pages)."
             )
@@ -455,7 +835,7 @@ class WorkspaceService:
         added_pages: int,
     ) -> None:
         usage = self.get_quota_usage(session, workspace_id)
-        if usage.used_pages + added_pages > usage.max_pages:
+        if usage.max_pages > 0 and usage.used_pages + added_pages > usage.max_pages:
             total = usage.used_pages + added_pages
             raise QuotaExceededError(
                 f"Workspace page limit exceeded ({total} > {usage.max_pages})."

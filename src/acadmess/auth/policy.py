@@ -8,8 +8,12 @@ from sqlalchemy.orm import Session
 from acadmess.auth.scope import AccessScope
 from acadmess.config import Settings
 from acadmess.db.models import (
+    Document,
     Enrollment,
     SemesterCourse,
+    StudyGroup,
+    StudyGroupItem,
+    StudyGroupMember,
     Subject,
     SubjectInstructor,
     User,
@@ -37,6 +41,15 @@ class AccessPolicy:
 
         if ws.kind == "personal":
             if mem.role in {"owner", "admin"}:
+                return set(
+                    session.scalars(
+                        select(Subject.id).where(Subject.workspace_id == ws.id)
+                    ).all()
+                )
+            return set()
+
+        if ws.kind == "group":
+            if mem.role in {"owner", "contributor"}:
                 return set(
                     session.scalars(
                         select(Subject.id).where(Subject.workspace_id == ws.id)
@@ -131,6 +144,33 @@ class AccessPolicy:
             allowed_subjects.update(
                 AccessPolicy._resolve_membership_subjects(session, user, ws, mem)
             )
+
+        allowed_docs: set[uuid.UUID] | None = None
+        if any(ws.kind == "personal" for _m, ws in pairs):
+            group_items = list(
+                session.scalars(
+                    select(StudyGroupItem)
+                    .join(StudyGroupMember, StudyGroupMember.group_id == StudyGroupItem.group_id)
+                    .join(StudyGroup, StudyGroup.id == StudyGroupItem.group_id)
+                    .where(
+                        StudyGroupMember.user_id == user.id,
+                        StudyGroup.is_active.is_(True),
+                        StudyGroupItem.is_approved.is_(True),
+                    )
+                ).all()
+            )
+            if group_items:
+                own_doc_ids = set(
+                    session.scalars(
+                        select(Document.id).where(
+                            Document.subject_id.in_(allowed_subjects),
+                            Document.ingestion_status == "ready",
+                        )
+                    ).all()
+                ) if allowed_subjects else set()
+                allowed_docs = own_doc_ids | {it.document_id for it in group_items}
+                allowed_subjects.update(it.subject_id for it in group_items)
+
         uni_label = (
             pairs[0][1].name
             if len(pairs) == 1 and pairs[0][1].kind == "university"
@@ -143,6 +183,7 @@ class AccessPolicy:
             semester=pairs[0][0].current_semester if len(pairs) == 1 else None,
             allowed_subject_ids=allowed_subjects,
             workspace_ids=allowed_ws,
+            allowed_document_ids=allowed_docs,
         )
 
     @staticmethod
