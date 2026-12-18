@@ -71,7 +71,7 @@ Open **`http://localhost:8000`** and click **Get started** — Local Edition ini
 
 ### 3. Connect ChatGPT or Claude
 - **ChatGPT (HTTPS MCP)**: `./start.sh up` starts the MCP allowlist gateway and HTTPS tunnel automatically. Open **Integrations** (`http://localhost:8000/ui/connect`), paste the `https://.../mcp/` URL into ChatGPT's custom MCP connector, and enter the one-time approval code shown on screen.
-  - **Want a permanent URL that never changes across restarts?** Run `./start.sh ngrok-setup` once and paste your free [ngrok authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Every future `./start.sh up` will reuse your permanent `.ngrok-free.dev/mcp/` URL. Without ngrok, it falls back automatically to a temporary Cloudflare Quick Tunnel.
+  - **Want a permanent URL that never changes across restarts?** Run `./start.sh ngrok-setup` (Windows: `.\start.ps1 ngrok-setup`) once and paste your free [ngrok authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Every future `up` will reuse your permanent `.ngrok-free.dev/mcp/` URL. Without ngrok, it falls back automatically to a temporary Cloudflare Quick Tunnel.
 - **Claude Desktop (Local STDIO, no tunnel needed)**:
   ```bash
   ./start.sh claude-config local-owner@acadmess.invalid
