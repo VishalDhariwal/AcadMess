@@ -745,6 +745,16 @@ def update_document(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Group leader approval is required to publish documents.",
                 )
+            if payload.is_published and (
+                doc.ingestion_status != "ready" or (doc.total_pages or 0) <= 0
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Only ready documents with parsed pages can be published. "
+                        "Reprocess the document first."
+                    ),
+                )
             _set_document_published(session, doc, payload.is_published)
         session.flush()
         return _doc_to_out(doc)

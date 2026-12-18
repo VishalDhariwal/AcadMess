@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -17,6 +18,32 @@ from acadmess.db.session import session_scope
 from acadmess.mcp.handlers import AcademicToolHandler
 from acadmess.retrieval.factory import build_retrieval_service
 from acadmess.storage.factory import build_storage_backend
+
+logger = logging.getLogger(__name__)
+
+
+def _count_response_tokens(text: str) -> tuple[int, str]:
+    """Count tokens using tiktoken o200k_base when installed, else ~4 chars/token."""
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+
+        return len(tiktoken.get_encoding("o200k_base").encode(text)), "tiktoken"
+    except ImportError:
+        return max(1, len(text) // 4), "approx"
+
+
+def _log_tool_tokens(tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Log the serialized payload size and token estimate for eval/telemetry."""
+    serialized = json.dumps(payload, ensure_ascii=False, default=str)
+    tokens, method = _count_response_tokens(serialized)
+    logger.info(
+        "[mcp] tool=%s response_chars=%d response_tokens=%d (%s)",
+        tool_name,
+        len(serialized),
+        tokens,
+        method,
+    )
+    return payload
 
 TUTOR_INSTRUCTIONS = """\
 You are connected to Acadmess, the student's personal course-aware academic knowledge base.
@@ -66,7 +93,7 @@ def create_mcp_server(
     @mcp.tool()
     def list_subjects(term: str | None = None) -> dict[str, Any]:
         """List available academic courses/subjects with document and unit counts."""
-        return handler.list_subjects(term=term)
+        return _log_tool_tokens("list_subjects", handler.list_subjects(term=term))
 
     @mcp.tool()
     def get_course_outline(subject: str) -> dict[str, Any]:
@@ -74,7 +101,7 @@ def create_mcp_server(
 
         `subject` may be either a subject code (e.g. 'CS401') or subject UUID.
         """
-        return handler.get_course_outline(subject=subject)
+        return _log_tool_tokens("get_course_outline", handler.get_course_outline(subject=subject))
 
     @mcp.tool()
     def search_course_materials(
@@ -90,13 +117,16 @@ def create_mcp_server(
         Returns provenance citations, parent slide flags (`has_visuals`, `has_equations`),
         `evidence_strength`, and `ambiguous_subjects` when an unscoped query spans courses.
         """
-        return handler.search_course_materials(
-            query=query,
-            subject=subject,
-            unit_order=unit_order,
-            doc_type=doc_type,
-            chunk_types=chunk_types,
-            limit=limit,
+        return _log_tool_tokens(
+            "search_course_materials",
+            handler.search_course_materials(
+                query=query,
+                subject=subject,
+                unit_order=unit_order,
+                doc_type=doc_type,
+                chunk_types=chunk_types,
+                limit=limit,
+            ),
         )
 
     @mcp.tool()
@@ -107,11 +137,14 @@ def create_mcp_server(
         limit: int = 8,
     ) -> dict[str, Any]:
         """Search diagrams, charts, figures, and equations across uploaded course materials."""
-        return handler.search_visual_assets(
-            query=query,
-            subject=subject,
-            asset_types=asset_types,
-            limit=limit,
+        return _log_tool_tokens(
+            "search_visual_assets",
+            handler.search_visual_assets(
+                query=query,
+                subject=subject,
+                asset_types=asset_types,
+                limit=limit,
+            ),
         )
 
     @mcp.tool()
@@ -123,10 +156,13 @@ def create_mcp_server(
         """Retrieve full structured content (markdown, speaker notes, tables, visual metadata)
         for a slide/page or a small consecutive range (up to 8 pages).
         """
-        return handler.get_slide_content(
-            document_id=document_id,
-            page_number=page_number,
-            end_page=end_page,
+        return _log_tool_tokens(
+            "get_slide_content",
+            handler.get_slide_content(
+                document_id=document_id,
+                page_number=page_number,
+                end_page=end_page,
+            ),
         )
 
     @mcp.tool()
@@ -141,6 +177,7 @@ def create_mcp_server(
             asset_id=asset_id,
             output_format=output_format,
         )
+        _log_tool_tokens("get_slide_image", meta)
         encoded = base64.b64encode(image_bytes).decode("ascii")
         return [
             TextContent(type="text", text=json.dumps(meta)),
@@ -150,7 +187,10 @@ def create_mcp_server(
     @mcp.tool()
     def get_related_slides(page_id: str, window: int = 2) -> dict[str, Any]:
         """Retrieve neighbouring slides/pages before and after `page_id` in lecture order."""
-        return handler.get_related_slides(page_id=page_id, window=window)
+        return _log_tool_tokens(
+            "get_related_slides",
+            handler.get_related_slides(page_id=page_id, window=window),
+        )
 
     @mcp.resource("acadmess://subjects")
     def resource_subjects() -> str:

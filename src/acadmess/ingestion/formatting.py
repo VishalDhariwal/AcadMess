@@ -3,8 +3,16 @@
 import re
 
 
+def strip_nul_bytes(text: str | None) -> str | None:
+    """Remove NUL (0x00) bytes disallowed by PostgreSQL text/varchar columns."""
+    if text is None:
+        return None
+    return text.replace("\x00", "")
+
+
 def normalize_whitespace(text: str) -> str:
     """Collapse noisy spacing while preserving paragraph breaks."""
+    text = text.replace("\x00", "")
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
     cleaned: list[str] = []
     blank_run = 0

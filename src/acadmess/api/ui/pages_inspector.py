@@ -11,7 +11,7 @@ from acadmess.api.deps import PortalUiDep
 from acadmess.api.ui.components import esc, render_app_shell
 from acadmess.api.ui.data import doc_version_num, is_doc_published, load_portal_snapshot
 from acadmess.api.ui.icons import icon_check
-from acadmess.db.models import Document, Page
+from acadmess.db.models import Document, IngestionJob, Page
 
 router = APIRouter(tags=["inspector-ui"])
 
@@ -64,7 +64,15 @@ def slide_inspector(
         else:
             versions = [doc]
 
+        latest_job = session.scalar(
+            select(IngestionJob)
+            .where(IngestionJob.document_id == doc.id)
+            .order_by(IngestionJob.created_at.desc())
+            .limit(1)
+        )
+
         is_pub = is_doc_published(doc)
+        can_publish = doc.ingestion_status == "ready" and (doc.total_pages or 0) > 0
         ver = doc_version_num(doc)
         pub_btn_label = (
             "Unpublish (Make Draft)"
@@ -72,6 +80,41 @@ def slide_inspector(
             else f"Publish v{ver} (Replace Live)"
         )
         next_pub = "false" if is_pub else "true"
+        pub_btn_html = (
+            f'<button type="button" class="btn btn-primary" id="publish-btn">'
+            f"{esc(pub_btn_label)}</button>"
+            if (is_pub or can_publish)
+            else ""
+        )
+
+        status_alert_html = ""
+        if doc.ingestion_status == "failed":
+            err_detail = (
+                latest_job.error_message
+                if latest_job is not None and latest_job.error_message
+                else "Document parsing failed before any pages could be extracted."
+            )
+            status_alert_html = (
+                "<div class='card' style='border-color:#fecaca;background:#fef2f2;color:#991b1b;"
+                "margin-bottom:16px;padding:14px 18px;'>"
+                "<strong style='display:block;margin-bottom:4px;'>"
+                "Processing Failed (0 pages extracted)</strong>"
+                f"<div style='font-size:0.86rem;'>{esc(err_detail)}</div>"
+                "<div style='font-size:0.8rem;margin-top:6px;color:#7f1d1d;'>"
+                "This file cannot be searched by AI assistants until it finishes processing. "
+                "Click <strong>Reprocess Document</strong> or upload a valid PDF/PPTX/DOCX."
+                "</div></div>"
+            )
+        elif doc.ingestion_status in {"queued", "running"}:
+            pct = latest_job.progress_pct if latest_job is not None else 0
+            stage = latest_job.stage if latest_job is not None else doc.ingestion_status
+            status_alert_html = (
+                "<div class='card' style='border-color:#bfdbfe;background:#eff6ff;color:#1e40af;"
+                "margin-bottom:16px;padding:14px 18px;'>"
+                f"<strong>Processing in background:</strong> {esc(stage)} ({pct}%). "
+                "Refresh in a few seconds once complete."
+                "</div>"
+            )
 
         version_rows = ""
         for v in versions:
@@ -84,6 +127,7 @@ def slide_inspector(
             )
             current_tag = " <strong>(Viewing)</strong>" if v.id == doc.id else ""
             created = v.created_at.strftime("%Y-%m-%d %H:%M") if v.created_at else "—"
+            v_can_publish = v.ingestion_status == "ready" and (v.total_pages or 0) > 0
             action_btn = (
                 "<span class='badge'>Active</span>"
                 if v_pub
@@ -91,6 +135,8 @@ def slide_inspector(
                     f"<button type='button' class='btn btn-primary btn-sm' "
                     f"onclick=\"publishVersion('{v.id}')\">"
                     f"{'Rollback / ' if v_num < ver else ''}Publish v{v_num}</button>"
+                    if v_can_publish
+                    else "<span class='badge' style='color:var(--muted);'>Not ready</span>"
                 )
             )
             version_rows += (
@@ -209,7 +255,7 @@ def slide_inspector(
       </div>
     </div>
     <div class="cta-row">
-      <button type="button" class="btn btn-primary" id="publish-btn">{pub_btn_label}</button>
+      {pub_btn_html}
       <button type="button" class="btn btn-outline" id="reprocess-btn">Reprocess Document</button>
       <button type="button" class="btn btn-danger" id="delete-doc-btn">Delete</button>
       <a class="btn btn-outline" href="/ui/subjects/{doc.subject_id}">&larr; Back to Subject</a>
@@ -217,6 +263,7 @@ def slide_inspector(
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;">{jump_links}</div>
 </div>
+{status_alert_html}
 
 <div class="grid-2" style="margin-bottom:18px;">
   <div class="card card-pad" style="margin-bottom:0;overflow-x:auto;">

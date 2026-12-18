@@ -488,7 +488,17 @@ def render_app_shell(
     {sidebar_html}
     <div class="main-col">
       {topbar_html}
-      <main class="content-wrap">{body_html}</main>
+      <main class="content-wrap">
+        <div id="bg-jobs-banner" class="bg-jobs-banner" hidden aria-live="polite">
+          <div class="bg-jobs-top">
+            <span id="bg-jobs-title">Processing documents in background...</span>
+            <button type="button" class="btn btn-outline btn-sm" id="bg-jobs-refresh" style="display:none;" onclick="location.reload()">Refresh</button>
+          </div>
+          <div id="bg-jobs-meta" class="bg-jobs-meta"></div>
+          <div class="bg-jobs-track"><div id="bg-jobs-fill" class="bg-jobs-fill" style="width:12%;"></div></div>
+        </div>
+        {body_html}
+      </main>
     </div>
   </div>
   {modals_html}
@@ -634,6 +644,58 @@ if (globalSearch) {{
     }}
   }});
 }}
+
+let _bgJobsTimer = null;
+let _bgHadActiveJobs = false;
+async function refreshBackgroundJobsBanner() {{
+  const banner = document.getElementById('bg-jobs-banner');
+  const titleEl = document.getElementById('bg-jobs-title');
+  const metaEl = document.getElementById('bg-jobs-meta');
+  const fillEl = document.getElementById('bg-jobs-fill');
+  const refreshBtn = document.getElementById('bg-jobs-refresh');
+  const dot = document.getElementById('jobs-notif-dot');
+  if (!banner) return;
+  try {{
+    const res = await fetch('/api/jobs?limit=8');
+    if (!res.ok) return;
+    const jobs = await res.json();
+    const active = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
+    if (dot) dot.classList.toggle('on', active.length > 0);
+    if (active.length > 0) {{
+      _bgHadActiveJobs = true;
+      banner.hidden = false;
+      banner.classList.remove('is-done');
+      if (refreshBtn) refreshBtn.style.display = 'none';
+      const totalPct = active.reduce((sum, j) => sum + Math.max(10, Number(j.progress_pct || 0)), 0);
+      const avgPct = Math.min(96, Math.round(totalPct / active.length));
+      if (titleEl) titleEl.textContent = 'Processing ' + active.length + ' document(s) in background...';
+      if (metaEl) {{
+        metaEl.textContent = active.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (' + (j.progress_pct || 0) + '%)').join(' · ');
+      }}
+      if (fillEl) fillEl.style.width = avgPct + '%';
+      if (!_bgJobsTimer) {{
+        _bgJobsTimer = window.setInterval(refreshBackgroundJobsBanner, 2500);
+      }}
+    }} else {{
+      if (_bgJobsTimer) {{
+        window.clearInterval(_bgJobsTimer);
+        _bgJobsTimer = null;
+      }}
+      if (_bgHadActiveJobs) {{
+        _bgHadActiveJobs = false;
+        banner.hidden = false;
+        banner.classList.add('is-done');
+        if (titleEl) titleEl.textContent = 'Background processing finished.';
+        if (metaEl) metaEl.textContent = 'Refresh to see updated page counts and parsed status.';
+        if (fillEl) fillEl.style.width = '100%';
+        if (refreshBtn) refreshBtn.style.display = 'inline-flex';
+      }} else {{
+        banner.hidden = true;
+      }}
+    }}
+  }} catch (err) {{}}
+}}
+document.addEventListener('DOMContentLoaded', () => {{ refreshBackgroundJobsBanner(); }});
 
 async function loadRecentJobs() {{
   const body = document.getElementById('jobs-popover-body');
@@ -895,6 +957,7 @@ if (modalUploadForm) {{
       if (res.status === 202) {{
         const job = await res.json();
         if (rowStatus) rowStatus.textContent = 'queued...';
+        if (typeof refreshBackgroundJobsBanner === 'function') refreshBackgroundJobsBanner();
         pollTasks.push(new Promise((resolve) => {{
           pollIngestionJob(
             job.job_id,

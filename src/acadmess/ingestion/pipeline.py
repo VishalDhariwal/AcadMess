@@ -19,6 +19,7 @@ from acadmess.db.models import (
     VisualAsset,
 )
 from acadmess.ingestion.chunker import chunk_page
+from acadmess.ingestion.formatting import strip_nul_bytes
 from acadmess.ingestion.models import ExtractedDocument
 from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.providers.vision import NoOpVisionProvider, VisionProvider
@@ -371,11 +372,11 @@ class IngestionService:
                 page_row = Page(
                     document_id=doc.id,
                     page_number=ext_page.page_number,
-                    slide_title=ext_page.slide_title,
-                    section_heading=ext_page.section_heading,
-                    raw_text=ext_page.raw_text,
-                    clean_markdown=ext_page.clean_markdown,
-                    speaker_notes=ext_page.speaker_notes,
+                    slide_title=strip_nul_bytes(ext_page.slide_title),
+                    section_heading=strip_nul_bytes(ext_page.section_heading),
+                    raw_text=strip_nul_bytes(ext_page.raw_text) or "",
+                    clean_markdown=strip_nul_bytes(ext_page.clean_markdown) or "",
+                    speaker_notes=strip_nul_bytes(ext_page.speaker_notes),
                     rendered_image_key=rendered_key,
                     has_visuals=ext_page.has_visuals,
                     has_tables=ext_page.has_tables,
@@ -393,11 +394,13 @@ class IngestionService:
                             document_id=doc.id,
                             subject_id=subject.id,
                             table_index=tbl.table_index,
-                            caption=tbl.caption,
-                            headers_json=tbl.headers,
-                            rows_json=tbl.rows,
-                            markdown_table=tbl.markdown_table,
-                            summary_text=tbl.summary_text,
+                            caption=strip_nul_bytes(tbl.caption),
+                            headers_json=[strip_nul_bytes(h) or "" for h in tbl.headers],
+                            rows_json=[
+                                [strip_nul_bytes(c) or "" for c in row] for row in tbl.rows
+                            ],
+                            markdown_table=strip_nul_bytes(tbl.markdown_table) or "",
+                            summary_text=strip_nul_bytes(tbl.summary_text) or "",
                         )
                     )
                     total_tables += 1
@@ -419,9 +422,9 @@ class IngestionService:
                             subject_id=subject.id,
                             asset_index=asset.asset_index,
                             asset_type=asset.asset_type,
-                            title=asset.title,
-                            description=asset.description,
-                            extracted_latex=asset.extracted_latex,
+                            title=strip_nul_bytes(asset.title),
+                            description=strip_nul_bytes(asset.description),
+                            extracted_latex=strip_nul_bytes(asset.extracted_latex),
                             image_storage_key=a_key,
                             bbox_json=asset.bbox_json,
                             confidence=asset.confidence,
@@ -444,9 +447,9 @@ class IngestionService:
                             subject_id=subject.id,
                             chunk_index=draft.chunk_index,
                             chunk_type=draft.chunk_type,
-                            heading_path=draft.heading_path,
-                            content=draft.content,
-                            contextual_text=draft.contextual_text,
+                            heading_path=strip_nul_bytes(draft.heading_path),
+                            content=strip_nul_bytes(draft.content) or "",
+                            contextual_text=strip_nul_bytes(draft.contextual_text) or "",
                             bbox_json=draft.bbox_json,
                         )
                     )

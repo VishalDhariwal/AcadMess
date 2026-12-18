@@ -889,6 +889,14 @@ pre.code-block {
 .connect-guide-step p, .connect-guide-step ul { margin: 0 0 10px; color: var(--muted); font-size: .79rem; line-height: 1.55; }
 .connect-guide-step ul { padding-left: 18px; }
 .connect-guide-shot { display: block; width: min(100%, 460px); height: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
+.bg-jobs-banner { margin-bottom: 14px; padding: 12px 16px; border: 1px solid #bfdbfe; border-radius: var(--radius-md); background: #eff6ff; color: #1e3a8a; }
+.bg-jobs-banner.is-done { border-color: #a7f3d0; background: #ecfdf5; color: #065f46; }
+.bg-jobs-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: .84rem; font-weight: 600; }
+.bg-jobs-meta { margin-top: 3px; font-size: .77rem; color: #3b82f6; }
+.bg-jobs-banner.is-done .bg-jobs-meta { color: #047857; }
+.bg-jobs-track { height: 7px; margin-top: 8px; border-radius: 999px; background: rgba(37, 99, 235, .15); overflow: hidden; }
+.bg-jobs-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .35s ease; }
+.bg-jobs-banner.is-done .bg-jobs-fill { background: #10b981; }
 
 /* Personal Library share modal */
 .share-personal-dialog { width: min(600px, 100%); max-height: min(86vh, 760px); overflow: hidden; display: flex; flex-direction: column; }
