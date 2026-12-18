@@ -193,6 +193,16 @@ def _build_org_admin_client(tmp_path: Path):
 def test_org_mode_blocks_unauthenticated_and_non_admin_users(tmp_path: Path) -> None:
     client, cfg, student_id, doc_id, _offerings, _doc = _build_org_admin_client(tmp_path)
 
+    # org_mode is not an authentication bypass switch, even in development.
+    cfg.org_mode = False
+    cfg.env_mode = "production"
+    assert client.get("/api/curriculum").status_code == 401
+    no_admin_ui = client.get("/ui/curriculum", follow_redirects=False)
+    assert no_admin_ui.status_code == 303
+    assert no_admin_ui.headers["location"].startswith("/login?next=")
+    cfg.env_mode = "dev"
+    cfg.org_mode = True
+
     # Unauthenticated UI redirects to /login; REST API returns 401
     assert client.get("/").status_code == 200
     ui_resp = client.get("/app", follow_redirects=False)
@@ -217,6 +227,7 @@ def test_org_mode_blocks_unauthenticated_and_non_admin_users(tmp_path: Path) -> 
     )
     client.cookies.set(ADMIN_COOKIE_NAME, stu_tok)
     assert client.get("/api/subjects").status_code == 403
+    assert client.get("/api/curriculum").status_code == 403
     assert client.get("/app").status_code == 403
 
 

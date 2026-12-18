@@ -54,12 +54,8 @@ def _patch_personal_groups_session(container, state) -> None:
                 for g in state["study_groups"]:
                     g.members = [m for m in state["study_group_members"] if m.group_id == g.id]
                 for it in state["study_group_items"]:
-                    it.subject = next(
-                        (s for s in state["subjects"] if s.id == it.subject_id), None
-                    )
-                    it.document = next(
-                        (d for d in state["docs"] if d.id == it.document_id), None
-                    )
+                    it.subject = next((s for s in state["subjects"] if s.id == it.subject_id), None)
+                    it.document = next((d for d in state["docs"] if d.id == it.document_id), None)
                     it.shared_by = next(
                         (u for u in state["users"] if u.id == it.shared_by_user_id), None
                     )
@@ -128,9 +124,7 @@ def _patch_personal_groups_session(container, state) -> None:
                 if "FROM study_group_items JOIN study_group_members" in sql:
                     doc_id = next((v for v in vals if isinstance(v, uuid.UUID)), None)
                     uid = [v for v in vals if isinstance(v, uuid.UUID)][-1] if vals else None
-                    my_g = {
-                        m.group_id for m in state["study_group_members"] if m.user_id == uid
-                    }
+                    my_g = {m.group_id for m in state["study_group_members"] if m.user_id == uid}
                     return next(
                         (
                             it
@@ -168,8 +162,9 @@ def _patch_personal_groups_session(container, state) -> None:
                         if i.group_id in vals and i.is_active
                     ]
                     rows.sort(
-                        key=lambda x: getattr(x, "created_at", None)
-                        or datetime.min.replace(tzinfo=UTC),
+                        key=lambda x: (
+                            getattr(x, "created_at", None) or datetime.min.replace(tzinfo=UTC)
+                        ),
                         reverse=True,
                     )
                     return _FakeScalars(rows)
@@ -179,9 +174,7 @@ def _patch_personal_groups_session(container, state) -> None:
                     )
                 if "FROM study_group_items JOIN study_group_members" in sql:
                     uid = next((v for v in vals if isinstance(v, uuid.UUID)), None)
-                    my_g = {
-                        m.group_id for m in state["study_group_members"] if m.user_id == uid
-                    }
+                    my_g = {m.group_id for m in state["study_group_members"] if m.user_id == uid}
                     return _FakeScalars(
                         [
                             it
@@ -203,17 +196,13 @@ def _patch_personal_groups_session(container, state) -> None:
                         ]
                     )
                 if "SELECT documents.id \nFROM" in sql or "SELECT documents.id FROM" in sql:
-                    return _FakeScalars(
-                        [d.id for d in state["docs"] if d.subject_id in vals]
-                    )
+                    return _FakeScalars([d.id for d in state["docs"] if d.subject_id in vals])
                 if "FROM documents" in sql and "documents.subject_id IN" in sql:
                     return _FakeScalars([d for d in state["docs"] if d.subject_id in vals])
                 if "FROM documents" in sql and (
                     "documents.id IN" in sql or "documents.id =" in sql
                 ):
-                    return _FakeScalars(
-                        [d for d in state["docs"] if d.id in vals]
-                    )
+                    return _FakeScalars([d for d in state["docs"] if d.id in vals])
                 return orig_scalars(stmt)
 
             def _execute(stmt):
@@ -328,13 +317,16 @@ def test_personal_groups_no_workspace_switching_24h_codes_and_search(tmp_path: P
     assert req.status_code == 201
     req_id = req.json()["id"]
     assert (
-        leader.post(f"/api/groups/{g_ids[1]}/join-requests/{req_id}/review?approve=true").status_code
+        leader.post(
+            f"/api/groups/{g_ids[1]}/join-requests/{req_id}/review?approve=true"
+        ).status_code
         == 200
     )
 
     # Any member can share 24h code; /join redirects directly to /ui/groups/{id}
     code1 = alice.get(f"/api/groups/{g_ids[1]}/invite").json()["code"]
     assert code1.startswith("GRP-")
+    assert len(code1.removeprefix("GRP-")) == 32
     assert alice.post(f"/api/groups/{g_ids[1]}/invite/refresh").status_code == 403
 
     join_page = bob.get(f"/join?code={code1}")
@@ -466,9 +458,7 @@ def test_personal_item_sharing_partial_subject_privacy_and_approvals(tmp_path: P
         assert not scope_after.allows_document(private_doc_id)
 
     # Multiple subjects render as separate sections and keep approval controls leader-only.
-    second_subject = alice.post(
-        "/api/subjects", json={"code": "CSET415", "name": "AUTOMATA"}
-    )
+    second_subject = alice.post("/api/subjects", json={"code": "CSET415", "name": "AUTOMATA"})
     assert second_subject.status_code == 201
     second_upload = alice.post(
         "/api/documents/upload",

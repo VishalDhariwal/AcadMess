@@ -3,8 +3,6 @@
 # HTML and JavaScript templates are intentionally kept as readable markup.
 # ruff: noqa: E501
 
-import json
-
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
@@ -34,6 +32,7 @@ from acadmess.api.ui.icons import (
     icon_plus,
     icon_upload,
 )
+from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import OAuthClient, OAuthToken
 
 router = APIRouter(tags=["portal-ui"])
@@ -109,7 +108,7 @@ def _render_subject_cards(
             if latest_docs:
                 published_count = sum(1 for doc in latest_docs if is_doc_published(doc))
                 publish_target = published_count != len(latest_docs)
-                document_ids = esc(json.dumps([str(doc.id) for doc in latest_docs]))
+                document_ids = esc(json_for_html_script([str(doc.id) for doc in latest_docs]))
                 action_label = (
                     "Publish to ChatGPT" if publish_target else "Unpublish from ChatGPT"
                 )

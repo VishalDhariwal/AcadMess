@@ -12,6 +12,13 @@ from acadmess.services.users import UserService
 
 
 def test_production_mode_fails_closed_on_dev_toggles() -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        Settings(
+            env_mode="dev",
+            dev_owner_mode=True,
+            public_base_url="https://public.example.com",
+        )
+
     with pytest.raises(ValueError, match="ACADMESS_ALLOW_SELF_SCOPE"):
         Settings(
             env_mode="production",
@@ -25,7 +32,16 @@ def test_production_mode_fails_closed_on_dev_toggles() -> None:
             env_mode="production",
             allow_self_scope=False,
             stdio_owner_mode=True,
-            session_secret="a" * 40,
+            session_secret="f6ec4b5ab67d829bf3397d120c80b145a925e2c6b7d0a13f",
+        )
+
+    with pytest.raises(ValueError, match="ACADMESS_DEV_OWNER_MODE"):
+        Settings(
+            env_mode="production",
+            allow_self_scope=False,
+            stdio_owner_mode=False,
+            dev_owner_mode=True,
+            session_secret="f6ec4b5ab67d829bf3397d120c80b145a925e2c6b7d0a13f",
         )
 
     with pytest.raises(ValueError, match="ACADMESS_SESSION_SECRET"):
@@ -34,15 +50,51 @@ def test_production_mode_fails_closed_on_dev_toggles() -> None:
             allow_self_scope=False,
             stdio_owner_mode=False,
             session_secret="short",
+            public_base_url="https://acadmess.example.com",
         )
 
     hardened = Settings(
         env_mode="production",
+        org_mode=False,
         allow_self_scope=False,
         stdio_owner_mode=False,
-        session_secret="x" * 40,
+        session_secret="f6ec4b5ab67d829bf3397d120c80b145a925e2c6b7d0a13f",
+        public_base_url="https://acadmess.example.com",
+        database_url=(
+            "postgresql+psycopg://acadmess:"
+            "92aa8c6a5a17b30c84b975c7d42e1086f6ec4b5ab67d829bf3397d120c80b145@db.example.com:5432/acadmess"
+        ),
+        ingestion_mode="external",
     )
     assert hardened.env_mode == "production"
+
+    with pytest.raises(ValueError, match="ACADMESS_PUBLIC_BASE_URL"):
+        Settings(
+            env_mode="production",
+            allow_self_scope=False,
+            session_secret="f6ec4b5ab67d829bf3397d120c80b145a925e2c6b7d0a13f",
+            public_base_url="http://127.0.0.1:8080",
+            database_url=(
+                "postgresql+psycopg://acadmess:"
+                "92aa8c6a5a17b30c84b975c7d42e1086f6ec4b5ab67d829bf3397d120c80b145@db.example.com:5432/acadmess"
+            ),
+            ingestion_mode="external",
+        )
+
+    private_db_password = "short-private-db-password"
+    with pytest.raises(ValueError, match="ACADMESS_DATABASE_URL") as exc:
+        Settings(
+            env_mode="production",
+            allow_self_scope=False,
+            session_secret="f6ec4b5ab67d829bf3397d120c80b145a925e2c6b7d0a13f",
+            public_base_url="https://acadmess.example.com",
+            database_url=(
+                f"postgresql+psycopg://acadmess:{private_db_password}"
+                "@db.example.com:5432/acadmess"
+            ),
+            ingestion_mode="external",
+        )
+    assert private_db_password not in str(exc.value)
 
 
 def test_scrypt_password_and_sha256_token_hashing() -> None:

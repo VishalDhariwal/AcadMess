@@ -33,9 +33,7 @@ logger = logging.getLogger(__name__)
 PDF_MIME_TYPE = "application/pdf"
 
 
-def _bbox_to_top_left_dict(
-    bbox: Any, page_height: float
-) -> dict[str, float] | None:
+def _bbox_to_top_left_dict(bbox: Any, page_height: float) -> dict[str, float] | None:
     """Convert a Docling BoundingBox to normalized top-left PDF points."""
     if bbox is None:
         return None
@@ -69,9 +67,11 @@ class PdfParser:
         *,
         converter: Any | None = None,
         use_docling: bool = True,
+        max_pages: int = 1000,
     ) -> None:
         self._converter = converter
         self.use_docling = use_docling
+        self.max_pages = max_pages
 
     def _get_converter(self) -> Any:
         if self._converter is None:
@@ -85,9 +85,7 @@ class PdfParser:
                 generate_picture_images=True,
             )
             self._converter = DocumentConverter(
-                format_options={
-                    InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_opts)
-                }
+                format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_opts)}
             )
         return self._converter
 
@@ -117,9 +115,11 @@ class PdfParser:
     ) -> ExtractedDocument:
         fitz_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
         try:
-            rendered_images = (
-                render_pdf_bytes_to_images(pdf_bytes) if render_pages else []
-            )
+            if fitz_doc.needs_pass:
+                raise ValueError("Encrypted PDFs are not supported.")
+            if len(fitz_doc) > self.max_pages:
+                raise ValueError(f"PDF exceeds the {self.max_pages}-page processing limit.")
+            rendered_images = render_pdf_bytes_to_images(pdf_bytes) if render_pages else []
             docling_doc = self._run_docling(pdf_bytes, source_name)
             return self._build_extracted_document(
                 fitz_doc=fitz_doc,
@@ -158,12 +158,8 @@ class PdfParser:
         per_page_md: dict[int, list[str]] = {p: [] for p in range(1, page_count + 1)}
         per_page_raw: dict[int, list[str]] = {p: [] for p in range(1, page_count + 1)}
         per_page_titles: dict[int, str] = {}
-        per_page_tables: dict[int, list[ExtractedTable]] = {
-            p: [] for p in range(1, page_count + 1)
-        }
-        per_page_assets: dict[int, list[ExtractedAsset]] = {
-            p: [] for p in range(1, page_count + 1)
-        }
+        per_page_tables: dict[int, list[ExtractedTable]] = {p: [] for p in range(1, page_count + 1)}
+        per_page_assets: dict[int, list[ExtractedAsset]] = {p: [] for p in range(1, page_count + 1)}
         per_page_equations: dict[int, bool] = {p: False for p in range(1, page_count + 1)}
 
         if docling_doc is not None:
@@ -206,9 +202,7 @@ class PdfParser:
                         per_page_md[page_no].append(md_table)
                         per_page_raw[page_no].append(md_table)
                 elif isinstance(item, PictureItem):
-                    crop_bytes = (
-                        _crop_pdf_region(fitz_page, bbox_dict) if bbox_dict else None
-                    )
+                    crop_bytes = _crop_pdf_region(fitz_page, bbox_dict) if bbox_dict else None
                     if crop_bytes is not None:
                         per_page_assets[page_no].append(
                             ExtractedAsset(

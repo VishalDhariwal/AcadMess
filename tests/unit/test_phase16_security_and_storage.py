@@ -99,7 +99,7 @@ def test_azure_blob_storage_roundtrip_traversal_guard_and_factory(tmp_path: Path
 
     az = AzureBlobStorage(container_client=_FakeContainerClient(), prefix="prod-data")
     key = document_source_key("subj-1", "doc-1", "slides.pdf", workspace_id="ws-1")
-    assert key == "workspaces/ws-1/subjects/subj-1/docs/doc-1/source/slides.pdf"
+    assert key == "workspaces/ws-1/subjects/subj-1/docs/doc-1/source/source.pdf"
     assert (
         page_image_key("subj-1", "doc-1", 3, "webp", workspace_id="ws-1")
         == "workspaces/ws-1/subjects/subj-1/docs/doc-1/pages/page_0003.webp"

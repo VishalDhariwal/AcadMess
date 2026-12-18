@@ -3,11 +3,12 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from acadmess.api.deps import PortalApiDep
+from acadmess.api.rate_limits import enforce_account_limit
 from acadmess.api.schemas import (
     GroupJoinRequestCreate,
     GroupSearchOut,
@@ -156,9 +157,10 @@ def create_group(payload: StudyGroupCreate, ctx: PortalApiDep) -> GroupOut:
 
 
 @router.get("/search", response_model=list[GroupSearchOut])
-def search_groups(ctx: PortalApiDep, q: str = "") -> list[GroupSearchOut]:
+def search_groups(request: Request, ctx: PortalApiDep, q: str = "") -> list[GroupSearchOut]:
     if ctx.user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Auth required.")
+    enforce_account_limit(request, "discovery", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         rows = ctx.container.group_service.search_groups(session, query=q, user_id=ctx.user.id)
         return [
@@ -177,19 +179,23 @@ def search_groups(ctx: PortalApiDep, q: str = "") -> list[GroupSearchOut]:
 
 
 @router.post("/join-code", response_model=GroupOut)
-def join_group_by_code(payload: RedeemInviteRequest, ctx: PortalApiDep) -> GroupOut:
+def join_group_by_code(
+    payload: RedeemInviteRequest, ctx: PortalApiDep, request: Request
+) -> GroupOut:
     if ctx.user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Auth required.")
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
         try:
-            g, m = ctx.container.group_service.join_by_code(
-                session, code=payload.code, user=user
-            )
+            g, m = ctx.container.group_service.join_by_code(session, code=payload.code, user=user)
         except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invite code is invalid or unavailable.",
+            ) from exc
         return GroupOut(
             id=g.id,
             slug=g.slug,
@@ -202,9 +208,10 @@ def join_group_by_code(payload: RedeemInviteRequest, ctx: PortalApiDep) -> Group
 
 
 @router.post("/{group_id}/join-public", response_model=GroupOut)
-def join_public_group(group_id: uuid.UUID, ctx: PortalApiDep) -> GroupOut:
+def join_public_group(group_id: uuid.UUID, ctx: PortalApiDep, request: Request) -> GroupOut:
     if ctx.user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Auth required.")
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
@@ -228,10 +235,11 @@ def join_public_group(group_id: uuid.UUID, ctx: PortalApiDep) -> GroupOut:
 
 @router.post("/{group_id}/join-requests", status_code=status.HTTP_201_CREATED)
 def request_join_group(
-    group_id: uuid.UUID, payload: GroupJoinRequestCreate, ctx: PortalApiDep
+    group_id: uuid.UUID, payload: GroupJoinRequestCreate, ctx: PortalApiDep, request: Request
 ) -> dict[str, str]:
     if ctx.user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Auth required.")
+    enforce_account_limit(request, "invite", str(ctx.user.id))
     with ctx.container.session_provider() as session:
         user = ctx.container.user_service.get_by_id(session, ctx.user.id)
         if user is None:
@@ -296,9 +304,7 @@ def refresh_group_invite(group_id: uuid.UUID, ctx: PortalApiDep) -> GroupInviteI
 
 
 @router.patch("/{group_id}", response_model=GroupOut)
-def update_group(
-    group_id: uuid.UUID, payload: StudyGroupUpdate, ctx: PortalApiDep
-) -> GroupOut:
+def update_group(group_id: uuid.UUID, payload: StudyGroupUpdate, ctx: PortalApiDep) -> GroupOut:
     _g, mem, _u = _require_group_member(ctx, group_id, require_owner=True)
     with ctx.container.session_provider() as session:
         try:
@@ -328,9 +334,7 @@ def remove_group_member(group_id: uuid.UUID, user_id: uuid.UUID, ctx: PortalApiD
     _require_group_member(ctx, group_id, require_owner=True)
     with ctx.container.session_provider() as session:
         try:
-            ctx.container.group_service.remove_member(
-                session, group_id=group_id, user_id=user_id
-            )
+            ctx.container.group_service.remove_member(session, group_id=group_id, user_id=user_id)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -349,7 +353,9 @@ def add_personal_items_to_group(
     _g, _m, _u = _require_group_member(ctx, group_id, require_owner=False)
     with ctx.container.session_provider() as session:
         group, mem = ctx.container.group_service.get_group_and_member(
-            session, group_id=group_id, user_id=ctx.user.id  # type: ignore[union-attr]
+            session,
+            group_id=group_id,
+            user_id=ctx.user.id,  # type: ignore[union-attr]
         )
         assert group is not None and mem is not None
         try:
@@ -379,9 +385,7 @@ def add_personal_items_to_group(
 
 
 @router.post("/{group_id}/items/{item_id}/approve", response_model=GroupItemOut)
-def approve_group_item(
-    group_id: uuid.UUID, item_id: uuid.UUID, ctx: PortalApiDep
-) -> GroupItemOut:
+def approve_group_item(group_id: uuid.UUID, item_id: uuid.UUID, ctx: PortalApiDep) -> GroupItemOut:
     _require_group_member(ctx, group_id, require_owner=True)
     with ctx.container.session_provider() as session:
         try:

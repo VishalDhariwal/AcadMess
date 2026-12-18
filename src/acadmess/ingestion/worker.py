@@ -2,6 +2,7 @@
 
 import logging
 import tempfile
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -43,6 +44,65 @@ class QueuedIngestionTask:
     render_pages: bool = True
     embed: bool = True
     force: bool = True
+    quota_reserved: bool = False
+
+    def as_payload(self) -> dict[str, object]:
+        """Serialize task parameters for an external worker process."""
+        return {
+            "job_id": str(self.job_id),
+            "document_id": str(self.document_id),
+            "subject_code": self.subject_code,
+            "university": self.university,
+            "unit_order": self.unit_order,
+            "doc_type": self.doc_type,
+            "doc_order": self.doc_order,
+            "title": self.title,
+            "is_published": self.is_published,
+            "parent_document_id": str(self.parent_document_id) if self.parent_document_id else None,
+            "source_storage_key": self.source_storage_key,
+            "source_filename": self.source_filename,
+            "workspace_id": str(self.workspace_id) if self.workspace_id else None,
+            "uploaded_by_user_id": (
+                str(self.uploaded_by_user_id) if self.uploaded_by_user_id else None
+            ),
+            "render_pages": self.render_pages,
+            "embed": self.embed,
+            "force": self.force,
+            "quota_reserved": self.quota_reserved,
+        }
+
+    @classmethod
+    def from_payload(cls, value: dict[str, object]) -> "QueuedIngestionTask":
+        return cls(
+            job_id=uuid.UUID(str(value["job_id"])),
+            document_id=uuid.UUID(str(value["document_id"])),
+            subject_code=str(value["subject_code"]),
+            university=str(value["university"]) if value.get("university") is not None else None,
+            unit_order=int(value["unit_order"]) if value.get("unit_order") is not None else None,
+            doc_type=str(value["doc_type"]),
+            doc_order=int(value["doc_order"]),
+            title=str(value["title"]) if value.get("title") is not None else None,
+            is_published=bool(value["is_published"]),
+            parent_document_id=(
+                uuid.UUID(str(value["parent_document_id"]))
+                if value.get("parent_document_id")
+                else None
+            ),
+            source_storage_key=str(value["source_storage_key"]),
+            source_filename=str(value["source_filename"]),
+            workspace_id=(
+                uuid.UUID(str(value["workspace_id"])) if value.get("workspace_id") else None
+            ),
+            uploaded_by_user_id=(
+                uuid.UUID(str(value["uploaded_by_user_id"]))
+                if value.get("uploaded_by_user_id")
+                else None
+            ),
+            render_pages=bool(value.get("render_pages", True)),
+            embed=bool(value.get("embed", True)),
+            force=bool(value.get("force", True)),
+            quota_reserved=bool(value.get("quota_reserved", False)),
+        )
 
 
 class IngestionWorker:
@@ -77,9 +137,64 @@ class IngestionWorker:
         """Enqueue ``task`` onto the bounded background pool."""
         return self._get_executor().submit(self._run_task, task)
 
+    def process_next_queued(self) -> bool:
+        """Claim and process one persisted task; safe for multiple PostgreSQL workers."""
+        task: QueuedIngestionTask | None = None
+        with self.session_provider() as session:
+            job = session.scalar(
+                select(IngestionJob)
+                .where(IngestionJob.status == "queued")
+                .order_by(IngestionJob.created_at.asc())
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            )
+            if job is None:
+                return False
+            payload = (job.stats_json or {}).get("queued_task")
+            if not isinstance(payload, dict):
+                job.status = "failed"
+                job.stage = "failed"
+                job.error_message = "Queued ingestion task payload is missing."
+                job.finished_at = datetime.now(UTC)
+                doc = session.scalar(select(Document).where(Document.id == job.document_id))
+                if doc is not None:
+                    doc.ingestion_status = "failed"
+                    doc.is_published = False
+                return True
+            try:
+                task = QueuedIngestionTask.from_payload(payload)
+            except (KeyError, TypeError, ValueError) as exc:
+                job.status = "failed"
+                job.stage = "failed"
+                job.error_message = "Queued ingestion task payload is invalid."
+                job.finished_at = datetime.now(UTC)
+                doc = session.scalar(select(Document).where(Document.id == job.document_id))
+                if doc is not None:
+                    doc.ingestion_status = "failed"
+                    doc.is_published = False
+                logger.error(
+                    "Invalid queued ingestion task: job=%s error=%s",
+                    job.id,
+                    type(exc).__name__,
+                )
+                return True
+            job.status = "running"
+            job.stage = "queued"
+            job.started_at = datetime.now(UTC)
+        self._run_task(task)
+        return True
+
+    def run_forever(self, *, poll_interval_seconds: float = 2.0) -> None:
+        """Poll PostgreSQL and process queued documents outside the public web process."""
+        try:
+            while True:
+                if not self.process_next_queued():
+                    time.sleep(max(0.1, poll_interval_seconds))
+        except KeyboardInterrupt:
+            logger.info("Ingestion worker stopping after interrupt.")
+
     def _run_task(self, task: QueuedIngestionTask) -> None:
         try:
-            source_bytes = self.storage.read_bytes(task.source_storage_key)
             service = self.ingestion_service_factory(task.embed)
 
             with self.session_provider() as session:
@@ -94,8 +209,9 @@ class IngestionWorker:
                 session.flush()
 
             with tempfile.TemporaryDirectory(prefix="acadmess_worker_") as tmp_dir:
-                staged = Path(tmp_dir) / task.source_filename
-                staged.write_bytes(source_bytes)
+                suffix = Path(task.source_filename).suffix.lower()
+                staged = Path(tmp_dir) / f"source{suffix}"
+                self.storage.copy_to_path(task.source_storage_key, staged)
                 with self.session_provider() as session:
                     result = service.ingest_file(
                         session,
@@ -112,6 +228,7 @@ class IngestionWorker:
                         parent_document_id=task.parent_document_id,
                         existing_document_id=task.document_id,
                         existing_job_id=task.job_id,
+                        source_filename=task.source_filename,
                         render_pages=task.render_pages,
                         embed=task.embed,
                         force=task.force,
@@ -133,12 +250,8 @@ class IngestionWorker:
             logger.exception("Background ingestion failed: job=%s", task.job_id)
             try:
                 with self.session_provider() as session:
-                    job = session.scalar(
-                        select(IngestionJob).where(IngestionJob.id == task.job_id)
-                    )
-                    doc = session.scalar(
-                        select(Document).where(Document.id == task.document_id)
-                    )
+                    job = session.scalar(select(IngestionJob).where(IngestionJob.id == task.job_id))
+                    doc = session.scalar(select(Document).where(Document.id == task.document_id))
                     if doc is not None:
                         doc.ingestion_status = "failed"
                         doc.is_published = False
@@ -150,6 +263,22 @@ class IngestionWorker:
                     session.flush()
             except Exception:
                 logger.exception("Failed recording job failure for job=%s", task.job_id)
+        finally:
+            if task.quota_reserved and task.workspace_id is not None:
+                try:
+                    with self.session_provider() as session:
+                        doc = session.scalar(
+                            select(Document).where(Document.id == task.document_id)
+                        )
+                        self.workspace_service.release_upload_reservation(
+                            session,
+                            task.workspace_id,
+                            reserved_bytes=int(doc.file_size_bytes or 0) if doc else 0,
+                        )
+                except Exception:
+                    logger.exception(
+                        "Failed releasing upload quota reservation for job=%s", task.job_id
+                    )
 
     def shutdown(self, wait: bool = True) -> None:
         if self._executor is not None:

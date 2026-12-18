@@ -1,0 +1,12 @@
+# Local-only overlay. Production uses docker-compose.yml, which publishes no database port.
+services:
+  libreoffice:
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
+  acadmess:
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
+  acadmess-worker:
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    networks: [backend, egress]

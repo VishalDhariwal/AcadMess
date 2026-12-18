@@ -115,6 +115,7 @@ class IngestionService:
         parent_document_id: uuid.UUID | None = None,
         existing_document_id: uuid.UUID | None = None,
         existing_job_id: uuid.UUID | None = None,
+        source_filename: str | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
         embed: bool = True,
@@ -244,7 +245,10 @@ class IngestionService:
                     is_published=getattr(existing_doc, "is_published", True),
                 )
 
-        doc_title = title or (parent_doc.title if parent_doc is not None else file_path.stem)
+        display_filename = Path(source_filename or file_path.name).name
+        doc_title = title or (
+            parent_doc.title if parent_doc is not None else Path(display_filename).stem
+        )
         effective_unit_id = (
             unit.id
             if unit is not None
@@ -264,17 +268,16 @@ class IngestionService:
             version_group_id = (
                 existing_doc.version_group_id or doc_id if existing_doc is not None else doc_id
             )
-        raw_bytes = file_path.read_bytes()
-        file_size = len(raw_bytes)
+        file_size = file_path.stat().st_size
         ws_key = (
             str(subject.workspace_id)
             if getattr(subject, "workspace_id", None) is not None
             else None
         )
         src_key = document_source_key(
-            str(subject.id), str(doc_id), file_path.name, workspace_id=ws_key
+            str(subject.id), str(doc_id), display_filename, workspace_id=ws_key
         )
-        self.storage.save_bytes(src_key, raw_bytes)
+        self.storage.save_file(src_key, file_path)
 
         if existing_doc is None:
             doc = Document(
@@ -289,7 +292,7 @@ class IngestionService:
                 doc_order=effective_doc_order,
                 title=doc_title,
                 doc_type=effective_doc_type,
-                source_filename=file_path.name,
+                source_filename=display_filename,
                 source_mime_type=self._guess_mime(ext),
                 file_sha256=file_hash,
                 file_size_bytes=file_size,
@@ -307,6 +310,7 @@ class IngestionService:
             doc.doc_order = effective_doc_order or doc.doc_order
             doc.title = doc_title
             doc.doc_type = effective_doc_type
+            doc.source_filename = display_filename
             doc.file_size_bytes = file_size
             doc.source_storage_key = src_key
             doc.ingestion_status = "processing"

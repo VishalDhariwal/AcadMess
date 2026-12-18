@@ -169,7 +169,7 @@ class StudyGroupService:
         ttl_hours = max(1, cfg.group_invite_ttl_hours)
         invite = StudyGroupInvite(
             group_id=group.id,
-            code=f"GRP-{secrets.token_hex(4).upper()}",
+            code=f"GRP-{secrets.token_hex(16).upper()}",
             expires_at=now + timedelta(hours=ttl_hours),
             used_count=0,
             is_active=True,
@@ -183,7 +183,11 @@ class StudyGroupService:
         self, session: Session, *, code: str, user: User
     ) -> tuple[StudyGroup, StudyGroupMember]:
         cleaned = code.strip().upper()
-        inv = session.scalar(select(StudyGroupInvite).where(StudyGroupInvite.code == cleaned))
+        inv = session.scalar(
+            select(StudyGroupInvite)
+            .where(StudyGroupInvite.code == cleaned)
+            .with_for_update()
+        )
         if inv is None or not inv.is_active:
             raise ValueError("Group invite code is invalid or inactive.")
         now = datetime.now(UTC)

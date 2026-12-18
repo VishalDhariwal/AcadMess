@@ -42,7 +42,7 @@ def build_http_scope_resolver(
                     session, user_uuid, workspace_ids=ws_filter
                 )
 
-        if not settings.org_mode:
+        if settings.dev_owner_mode and settings.env_mode == "dev":
             return AccessScope.owner_unrestricted()
 
         raise AccessDeniedError("Authenticated OAuth token required.")

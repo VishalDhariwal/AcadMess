@@ -208,7 +208,11 @@ def _build_test_client(tmp_path: Path):
         reranker_provider=NoOpRerankerProvider(),
     )
     container = ApiContainer(
-        settings=Settings(org_mode=False),
+        settings=Settings(
+            org_mode=False,
+            dev_owner_mode=True,
+            public_base_url="http://127.0.0.1:8080",
+        ),
         session_provider=_session_provider,
         storage=storage,
         ingestion_service=ingestion_svc,

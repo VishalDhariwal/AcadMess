@@ -741,9 +741,10 @@ pre.code-block {
 .group-management-column { display: grid; gap: 12px; min-width: 0; }
 .group-side-heading { align-items: flex-start; margin-bottom: 14px; }
 .group-invite-icon { flex-basis: 34px; width: 34px; height: 34px; }
-.group-code-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
+.group-code-box { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
 .group-code-box > span { color: var(--muted); font-size: .74rem; }
-.group-code-box code { color: var(--text); font-size: .92rem; font-weight: 750; letter-spacing: .04em; }
+.group-code-box code { min-width: 0; color: var(--text); font-size: .92rem; font-weight: 750; letter-spacing: .04em; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
+.group-code-box .btn { white-space: nowrap; }
 .group-invite-expiry { margin: 8px 0 12px; color: var(--muted); font-size: .74rem; }
 .group-invite-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
 .group-hidden-url { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
@@ -909,6 +910,8 @@ pre.code-block {
   .group-management-column { grid-row: auto; }
 }
 @media (max-width: 520px) {
+  .group-code-box { grid-template-columns: minmax(0, 1fr) auto; }
+  .group-code-box > span { grid-column: 1 / -1; }
   .groups-kpis { gap: 9px; }
   .group-kpi { padding: 13px; }
   .group-kpi strong { font-size: 1.35rem; }

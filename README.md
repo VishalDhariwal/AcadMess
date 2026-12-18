@@ -71,7 +71,7 @@ cd Acadmess
 cp .env.example .env
 uv sync --extra dev
 ```
-*(By default, Docker Postgres binds to host port **`5433`** to avoid conflicting with any local PostgreSQL instance on `5432`.)*
+`bootstrap.sh` generates a random local PostgreSQL password in the ignored `.env` file. Its development Compose overlay publishes PostgreSQL only on `127.0.0.1:5433`; the production Compose file does not publish a database port.
 
 ### 3. Start the Stack (One Command via `bootstrap.sh`)
 Make sure `ngrok config add-authtoken <TOKEN>` has been run once (or set `NGROK_AUTHTOKEN` in `.env`), then run:
@@ -81,6 +81,7 @@ Make sure `ngrok config add-authtoken <TOKEN>` has been run once (or set `NGROK_
 What `./bootstrap.sh` handles automatically:
 - Starts `postgres` (`pgvector` + `pg_trgm`) and `libreoffice` in Docker, plus `ngrok` in Docker (`--profile tunnel`).
 - Reads the live `https://...` tunnel URL, writes `ACADMESS_PUBLIC_BASE_URL` into `.env`, applies Alembic migrations, starts `acadmess` natively on macOS **MPS GPU** (default, fastest on Apple Silicon), and runs `verify_oauth_live.py` when `ACADMESS_ORG_MODE=true`.
+- When using `--docker`, starts the public API and a separate non-root ingestion worker. Uploaded files are queued in PostgreSQL and processed by that worker.
 
 Useful `./bootstrap.sh` commands:
 ```bash
@@ -92,6 +93,14 @@ Useful `./bootstrap.sh` commands:
 ./bootstrap.sh restart              # Stop and restart everything
 ./bootstrap.sh down                 # Stop local server and all Docker containers
 ```
+
+### Production and externally hosted PostgreSQL
+
+Production deployments must set `ACADMESS_ENV_MODE=production`, a random 32+ character `ACADMESS_SESSION_SECRET`, an HTTPS `ACADMESS_PUBLIC_BASE_URL`, `ACADMESS_ALLOW_SELF_SCOPE=false`, and `ACADMESS_INGESTION_MODE=external`. Startup rejects weak or placeholder session/database credentials and development owner modes. Use the production `docker-compose.yml` directly; it has no published PostgreSQL port. For its bundled database, enable both `database` and `app` profiles. Prepare the persistent `data` directory as writable by UID/GID `10001:10001`, which the API and worker use.
+
+For a no-login local owner console, explicitly set `ACADMESS_DEV_OWNER_MODE=true` in `.env` and start without a tunnel (`./bootstrap.sh up --no-tunnel`). The setting is limited to loopback URLs, rejected in production, and bootstrap refuses to launch a public tunnel while it is enabled.
+
+For Supabase or another hosted PostgreSQL service, put the connection URL in the deployment secret `ACADMESS_EXTERNAL_DATABASE_URL` when running the Compose app/worker profile (or `ACADMESS_DATABASE_URL` for a native process). Use the provider's TLS-enabled connection URL, URL-encode special characters in the password, and keep the URL out of source control and shell history. PostgreSQL is in the optional `database` Compose profile, so do not enable that profile when using the hosted service.
 
 ### 4. Ingest Study Materials (`.pdf`, `.pptx`, `.docx`)
 **Via CLI:**

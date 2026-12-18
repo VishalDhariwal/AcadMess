@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 import typer
 import uvicorn
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from acadmess.api.app import create_app
 from acadmess.auth.policy import AccessDeniedError, AccessPolicy
@@ -38,6 +39,7 @@ api_app = typer.Typer(help="Run the FastAPI management API and Slide Inspector U
 admin_app = typer.Typer(help="Bootstrap admin accounts")
 user_app = typer.Typer(help="Manage users and course enrollments")
 workspace_app = typer.Typer(help="Manage personal & university workspaces, invites, and quotas")
+worker_app = typer.Typer(help="Run isolated background document-processing workers")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
@@ -51,13 +53,15 @@ app.add_typer(api_app, name="api")
 app.add_typer(admin_app, name="admin")
 app.add_typer(user_app, name="user")
 app.add_typer(workspace_app, name="workspace")
+app.add_typer(worker_app, name="worker")
 
 
 @app.command("info")
 def info() -> None:
     """Display active configuration."""
     cfg = get_settings()
-    typer.echo(f"Database URL: {cfg.database_url}")
+    safe_database_url = make_url(cfg.database_url).render_as_string(hide_password=True)
+    typer.echo(f"Database URL: {safe_database_url}")
     typer.echo(f"Storage root: {cfg.storage_root}")
     typer.echo(f"Render tmp:   {cfg.render_tmp_dir}")
     typer.echo(f"Embedding:    {cfg.embedding_model} ({cfg.embedding_dim}-dim)")
@@ -430,8 +434,33 @@ def api_serve(
     ] = True,
 ) -> None:
     """Start the FastAPI management API and Slide Inspector web UI."""
-    fastapi_app = create_app(mount_mcp=with_mcp)
+    settings = get_settings()
+    if settings.dev_owner_mode and host not in {"localhost", "127.0.0.1", "::1"}:
+        raise typer.BadParameter(
+            "ACADMESS_DEV_OWNER_MODE can only be used with a loopback bind host."
+        )
+    from acadmess.api.deps import ApiContainer
+
+    fastapi_app = create_app(container=ApiContainer(settings=settings), mount_mcp=with_mcp)
     uvicorn.run(fastapi_app, host=host, port=port)
+
+
+@worker_app.command("run")
+def worker_run(
+    poll_interval: Annotated[float, typer.Option("--poll-interval", min=0.1)] = 2.0,
+    once: Annotated[bool, typer.Option("--once", help="Process at most one queued task")]=False,
+) -> None:
+    """Run the database-backed ingestion worker outside the public API process."""
+    from acadmess.api.deps import ApiContainer
+
+    worker = ApiContainer(settings=get_settings()).get_ingestion_worker()
+    try:
+        if once:
+            worker.process_next_queued()
+        else:
+            worker.run_forever(poll_interval_seconds=poll_interval)
+    finally:
+        worker.shutdown(wait=True)
 
 
 @admin_app.command("create")

@@ -1,16 +1,21 @@
 """REST endpoints for document upload, reprocessing, deletion, images, and asset fixes."""
 
+import hashlib
 import tempfile
 import uuid
+import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+import fitz
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import PortalApiDep, PortalContext
+from acadmess.api.rate_limits import enforce_account_limit
 from acadmess.api.schemas import (
     AssetOut,
     AssetUpdate,
@@ -19,7 +24,7 @@ from acadmess.api.schemas import (
     IngestionJobOut,
 )
 from acadmess.db.models import Document, IngestionJob, Page, Subject, VisualAsset
-from acadmess.ingestion.pipeline import IngestionResult, sha256_file
+from acadmess.ingestion.pipeline import IngestionResult
 from acadmess.ingestion.worker import QueuedIngestionTask
 from acadmess.services.workspaces import QuotaExceededError
 from acadmess.storage.base import document_source_key
@@ -84,14 +89,22 @@ def _doc_to_out(doc: Document) -> DocumentOut:
     )
 
 
+def _queue_ingestion(container, job: IngestionJob, task: QueuedIngestionTask) -> None:
+    """Persist task details so an isolated worker can claim the job after commit."""
+    job.stats_json = {"queued_task": task.as_payload()}
+
+
 def _job_to_out(job: IngestionJob, doc: Document | None = None) -> IngestionJobOut:
+    public_stats = {
+        key: value for key, value in (job.stats_json or {}).items() if key != "queued_task"
+    }
     return IngestionJobOut(
         job_id=job.id,
         document_id=job.document_id,
         status=job.status,
         stage=job.stage,
         error_message=job.error_message,
-        stats_json=job.stats_json or {},
+        stats_json=public_stats,
         started_at=job.started_at,
         finished_at=job.finished_at,
         created_at=job.created_at,
@@ -115,16 +128,48 @@ def _enforce_upload_quota(container, session, subject: Subject | None, incoming_
                 session, ws_id, incoming_bytes=incoming_bytes, settings=container.settings
             )
         except QuotaExceededError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+def _reserve_upload_quota(
+    container, session, subject: Subject | None, incoming_bytes: int
+) -> uuid.UUID | None:
+    _enforce_upload_quota(container, session, subject, incoming_bytes)
+    ws_id = getattr(subject, "workspace_id", None) if subject is not None else None
+    if ws_id is not None:
+        try:
+            container.workspace_service.reserve_upload_quota(
+                session, ws_id, incoming_bytes=incoming_bytes, settings=container.settings
+            )
+        except QuotaExceededError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return ws_id
+
+
+def _ensure_ingestion_capacity(container, session) -> None:
+    queued = (
+        session.scalar(
+            select(func.count(IngestionJob.id)).where(
+                IngestionJob.status.in_(["queued", "running"])
+            )
+        )
+        or 0
+    )
+    if queued >= container.settings.max_queued_ingestion_jobs:
+        raise HTTPException(
+            status_code=429,
+            detail="The ingestion queue is full. Try again later.",
+            headers={"Retry-After": "30"},
+        )
 
 
 def _enqueue_upload_job(
     ctx: PortalContext,
     *,
     filename: str,
-    payload: bytes,
+    staged_path: Path,
+    file_size: int,
+    file_hash: str,
     subject_code: str,
     university: str | None,
     unit_order: int | None,
@@ -145,11 +190,6 @@ def _enqueue_upload_job(
     container = ctx.container
     storage = container.get_storage()
     ext = Path(filename).suffix.lower()
-    with tempfile.TemporaryDirectory(prefix="acadmess_stage_") as tmp_dir:
-        staged = Path(tmp_dir) / filename
-        staged.write_bytes(payload)
-        file_hash = sha256_file(staged)
-
     mime_map = {
         ".pdf": "application/pdf",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -161,9 +201,7 @@ def _enqueue_upload_job(
     with container.session_provider() as session:
         parent_doc: Document | None = None
         if parent_document_id is not None:
-            parent_doc = _get_scoped_document(
-                ctx, session, parent_document_id, write=True
-            )
+            parent_doc = _get_scoped_document(ctx, session, parent_document_id, write=True)
             subject = parent_doc.subject
         else:
             subject = container.course_service.get_subject_by_code(
@@ -173,6 +211,8 @@ def _enqueue_upload_job(
                 workspace_id=ctx.active_workspace_id,
             )
             ctx.assert_subject_access(subject, write=True)
+
+        _ensure_ingestion_capacity(container, session)
 
         unit = None
         if unit_order is not None:
@@ -185,7 +225,7 @@ def _enqueue_upload_job(
                     detail=f"Unit order {unit_order} not found for subject {subject.code}.",
                 )
 
-        _enforce_upload_quota(container, session, subject, len(payload))
+        reserved_workspace_id = _reserve_upload_quota(container, session, subject, file_size)
 
         doc_id = uuid.uuid4()
         version_group_id = doc_id
@@ -213,10 +253,8 @@ def _enqueue_upload_job(
             if getattr(subject, "workspace_id", None) is not None
             else None
         )
-        src_key = document_source_key(
-            str(subject.id), str(doc_id), filename, workspace_id=ws_key
-        )
-        storage.save_bytes(src_key, payload)
+        src_key = document_source_key(str(subject.id), str(doc_id), filename, workspace_id=ws_key)
+        storage.save_file(src_key, staged_path)
 
         doc = Document(
             id=doc_id,
@@ -233,7 +271,7 @@ def _enqueue_upload_job(
             source_filename=filename,
             source_mime_type=mime_map.get(ext, "application/octet-stream"),
             file_sha256=file_hash,
-            file_size_bytes=len(payload),
+            file_size_bytes=file_size,
             source_storage_key=src_key,
             total_pages=0,
             ingestion_status="queued",
@@ -269,10 +307,13 @@ def _enqueue_upload_job(
             render_pages=render_pages,
             embed=embed,
             force=force,
+            quota_reserved=reserved_workspace_id is not None,
         )
+        _queue_ingestion(container, job, task)
         job_out = _job_to_out(job, doc)
 
-    container.get_ingestion_worker().submit(task)
+    if container.settings.ingestion_mode == "inline":
+        container.get_ingestion_worker().submit(task)
     return JSONResponse(
         content=job_out.model_dump(mode="json"),
         status_code=status.HTTP_202_ACCEPTED,
@@ -297,15 +338,121 @@ def _set_document_published(session, doc: Document, is_published: bool) -> None:
         doc.is_published = False
 
 
-def _read_validated_upload(file: UploadFile) -> tuple[str, bytes]:
-    filename = Path(file.filename or "upload").name
+def _validate_archive(path: Path, ext: str, settings) -> None:
+    if not zipfile.is_zipfile(path):
+        raise HTTPException(
+            status_code=415, detail="Uploaded Office document is not a valid ZIP package."
+        )
+    max_expanded_bytes = settings.max_archive_expanded_mb * 1024 * 1024
+    try:
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > settings.max_archive_entries:
+                raise HTTPException(
+                    status_code=413, detail="Office document contains too many archive entries."
+                )
+            total_size = 0
+            names: set[str] = set()
+            for entry in entries:
+                name = entry.filename
+                normalized = name.replace("\\", "/")
+                parts = normalized.split("/")
+                if normalized.startswith("/") or ".." in parts or "\\" in name:
+                    raise HTTPException(
+                        status_code=415, detail="Office document contains an unsafe archive path."
+                    )
+                if entry.flag_bits & 0x1:
+                    raise HTTPException(
+                        status_code=415, detail="Encrypted Office documents are not supported."
+                    )
+                total_size += entry.file_size
+                if total_size > max_expanded_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Office document expands beyond the configured archive limit.",
+                    )
+                ratio = entry.file_size / max(1, entry.compress_size)
+                if ratio > settings.max_archive_compression_ratio:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Office document compression ratio exceeds the configured limit.",
+                    )
+                names.add(normalized)
+                if normalized.lower().endswith("vbaproject.bin"):
+                    raise HTTPException(
+                        status_code=415, detail="Macro-enabled Office files are not supported."
+                    )
+            required = {"[Content_Types].xml"}
+            required.add("word/document.xml" if ext == ".docx" else "ppt/presentation.xml")
+            if not required.issubset(names):
+                raise HTTPException(
+                    status_code=415,
+                    detail="File content does not match the selected Office document type.",
+                )
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(
+            status_code=415, detail="Uploaded Office document is malformed."
+        ) from exc
+
+
+def _validate_upload_content(path: Path, ext: str, settings) -> None:
+    with path.open("rb") as source:
+        prefix = source.read(8)
+    if ext == ".pdf":
+        if not prefix.startswith(b"%PDF-"):
+            raise HTTPException(status_code=415, detail="File content does not match PDF format.")
+        try:
+            document = fitz.open(path)
+            try:
+                if document.needs_pass:
+                    raise HTTPException(status_code=415, detail="Encrypted PDFs are not supported.")
+                if len(document) > settings.max_document_pages:
+                    raise HTTPException(
+                        status_code=413, detail="PDF exceeds the configured page limit."
+                    )
+            finally:
+                document.close()
+        except fitz.FileDataError as exc:
+            raise HTTPException(status_code=415, detail="Uploaded PDF is malformed.") from exc
+        return
+    _validate_archive(path, ext, settings)
+
+
+@contextmanager
+def _stage_validated_upload(file: UploadFile, settings):
+    """Stream and bound an upload to a generated temp filename before accepting it."""
+    supplied = (file.filename or "upload").replace("\\", "/")
+    filename = Path(supplied).name or "upload"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=f"Unsupported file extension {ext!r}. Allowed: .pdf, .pptx, or .docx.",
         )
-    return filename, file.file.read()
+    max_file_bytes = settings.max_upload_mb * 1024 * 1024
+    with tempfile.TemporaryDirectory(prefix="acadmess_upload_stage_") as tmp_dir:
+        staged_path = Path(tmp_dir) / f"upload{ext}"
+        total = 0
+        digest = hashlib.sha256()
+        try:
+            with staged_path.open("wb") as output:
+                while chunk := file.file.read(settings.upload_chunk_bytes):
+                    total += len(chunk)
+                    if total > max_file_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"File exceeds max upload size of {settings.max_upload_mb} MB.",
+                        )
+                    output.write(chunk)
+                    digest.update(chunk)
+            if total == 0:
+                raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+            _validate_upload_content(staged_path, ext, settings)
+            safe_stored_label = f"{Path(filename).stem[: 512 - len(ext)]}{ext}"
+            yield safe_stored_label, staged_path, total, digest.hexdigest()
+        except Exception:
+            staged_path.unlink(missing_ok=True)
+            raise
 
 
 def _media_type_for_key(key: str) -> str:
@@ -350,6 +497,7 @@ def list_documents(
     status_code=status.HTTP_201_CREATED,
 )
 def upload_document(
+    request: Request,
     ctx: PortalApiDep,
     file: Annotated[UploadFile, File(...)],
     subject_code: Annotated[str, Form(...)],
@@ -365,6 +513,8 @@ def upload_document(
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
+    if ctx.user is not None:
+        enforce_account_limit(request, "ingestion", str(ctx.user.id))
     if not ctx.can_edit_courses:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -377,30 +527,34 @@ def upload_document(
         and ctx.role != "owner"
     ):
         is_published = False
-    filename, payload = _read_validated_upload(file)
-    if async_mode:
-        return _enqueue_upload_job(
-            ctx,
-            filename=filename,
-            payload=payload,
-            subject_code=subject_code,
-            university=university,
-            unit_order=unit_order,
-            doc_type=doc_type,
-            doc_order=doc_order,
-            title=title,
-            is_published=is_published,
-            parent_document_id=parent_document_id,
-            render_pages=render_pages,
-            embed=embed,
-            force=force,
-        )
+    with _stage_validated_upload(file, ctx.container.settings) as (
+        filename,
+        staged,
+        file_size,
+        file_hash,
+    ):
+        if async_mode:
+            return _enqueue_upload_job(
+                ctx,
+                filename=filename,
+                staged_path=staged,
+                file_size=file_size,
+                file_hash=file_hash,
+                subject_code=subject_code,
+                university=university,
+                unit_order=unit_order,
+                doc_type=doc_type,
+                doc_order=doc_order,
+                title=title,
+                is_published=is_published,
+                parent_document_id=parent_document_id,
+                render_pages=render_pages,
+                embed=embed,
+                force=force,
+            )
 
-    container = ctx.container
-    service = container.get_ingestion_service(with_embeddings=embed)
-    with tempfile.TemporaryDirectory(prefix="acadmess_upload_") as tmp_dir:
-        staged = Path(tmp_dir) / filename
-        staged.write_bytes(payload)
+        container = ctx.container
+        service = container.get_ingestion_service(with_embeddings=embed)
         with container.session_provider() as session:
             if parent_document_id is not None:
                 pdoc = _get_scoped_document(ctx, session, parent_document_id, write=True)
@@ -413,17 +567,15 @@ def upload_document(
                     workspace_id=ctx.active_workspace_id,
                 )
                 ctx.assert_subject_access(subj, write=True)
-            _enforce_upload_quota(container, session, subj, len(payload))
+            reserved_workspace_id = _reserve_upload_quota(container, session, subj, file_size)
             try:
-                return service.ingest_file(
+                result = service.ingest_file(
                     session,
                     staged,
                     subject_code=subj.code if subj else subject_code,
                     university=subj.university if subj else university,
                     workspace_id=(
-                        getattr(subj, "workspace_id", None)
-                        if subj
-                        else ctx.active_workspace_id
+                        getattr(subj, "workspace_id", None) if subj else ctx.active_workspace_id
                     ),
                     unit_order=unit_order,
                     doc_type=doc_type,
@@ -435,15 +587,17 @@ def upload_document(
                     render_pages=render_pages,
                     embed=embed,
                     force=force,
+                    source_filename=filename,
                 )
+                if reserved_workspace_id is not None:
+                    container.workspace_service.release_upload_reservation(
+                        session, reserved_workspace_id, reserved_bytes=file_size
+                    )
+                return result
             except QuotaExceededError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-                ) from exc
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
             except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-                ) from exc
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.post(
@@ -453,6 +607,7 @@ def upload_document(
 )
 def upload_document_version(
     document_id: uuid.UUID,
+    request: Request,
     ctx: PortalApiDep,
     file: Annotated[UploadFile, File(...)],
     title: Annotated[str | None, Form()] = None,
@@ -461,41 +616,48 @@ def upload_document_version(
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
+    if ctx.user is not None:
+        enforce_account_limit(request, "ingestion", str(ctx.user.id))
     """Upload a new Draft version of an existing document without touching the live version."""
     if not ctx.can_edit_courses:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Instructor, owner, or admin privileges required to upload versions.",
         )
-    filename, payload = _read_validated_upload(file)
-    if async_mode:
-        return _enqueue_upload_job(
-            ctx,
-            filename=filename,
-            payload=payload,
-            subject_code="",
-            university=None,
-            unit_order=None,
-            doc_type="",
-            doc_order=0,
-            title=title,
-            is_published=False,
-            parent_document_id=document_id,
-            render_pages=render_pages,
-            embed=embed,
-            force=force,
-        )
-
-    container = ctx.container
-    service = container.get_ingestion_service(with_embeddings=embed)
-    with tempfile.TemporaryDirectory(prefix="acadmess_version_") as tmp_dir:
-        staged = Path(tmp_dir) / filename
-        staged.write_bytes(payload)
+    with _stage_validated_upload(file, ctx.container.settings) as (
+        filename,
+        staged,
+        file_size,
+        file_hash,
+    ):
+        if async_mode:
+            return _enqueue_upload_job(
+                ctx,
+                filename=filename,
+                staged_path=staged,
+                file_size=file_size,
+                file_hash=file_hash,
+                subject_code="",
+                university=None,
+                unit_order=None,
+                doc_type="",
+                doc_order=0,
+                title=title,
+                is_published=False,
+                parent_document_id=document_id,
+                render_pages=render_pages,
+                embed=embed,
+                force=force,
+            )
+        container = ctx.container
+        service = container.get_ingestion_service(with_embeddings=embed)
         with container.session_provider() as session:
             parent_doc = _get_scoped_document(ctx, session, document_id, write=True)
-            _enforce_upload_quota(container, session, parent_doc.subject, len(payload))
+            reserved_workspace_id = _reserve_upload_quota(
+                container, session, parent_doc.subject, file_size
+            )
             try:
-                return service.ingest_file(
+                result = service.ingest_file(
                     session,
                     staged,
                     subject_code=parent_doc.subject.code,
@@ -510,11 +672,15 @@ def upload_document_version(
                     render_pages=render_pages,
                     embed=embed,
                     force=force,
+                    source_filename=filename,
                 )
+                if reserved_workspace_id is not None:
+                    container.workspace_service.release_upload_reservation(
+                        session, reserved_workspace_id, reserved_bytes=file_size
+                    )
+                return result
             except QuotaExceededError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-                ) from exc
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -629,11 +795,14 @@ def delete_document(
 )
 def reprocess_document(
     document_id: uuid.UUID,
+    request: Request,
     ctx: PortalApiDep,
     render_pages: bool = True,
     embed: bool = True,
     async_mode: bool = False,
 ) -> IngestionResult | JSONResponse:
+    if ctx.user is not None:
+        enforce_account_limit(request, "ingestion", str(ctx.user.id))
     if not ctx.can_edit_courses:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -662,6 +831,7 @@ def reprocess_document(
         is_pub = getattr(doc, "is_published", True)
 
         if async_mode:
+            _ensure_ingestion_capacity(container, session)
             doc.ingestion_status = "queued"
             job = IngestionJob(
                 document_id=doc.id,
@@ -688,12 +858,14 @@ def reprocess_document(
                 embed=embed,
                 force=True,
             )
+            _queue_ingestion(container, job, task)
             job_out = _job_to_out(job, doc)
         else:
             source_bytes = storage.read_bytes(src_key)
 
     if async_mode:
-        container.get_ingestion_worker().submit(task)
+        if container.settings.ingestion_mode == "inline":
+            container.get_ingestion_worker().submit(task)
         return JSONResponse(
             content=job_out.model_dump(mode="json"),
             status_code=status.HTTP_202_ACCEPTED,
@@ -950,11 +1122,6 @@ def list_subject_documents(
         )
         ctx.assert_subject_access(subj, write=False)
         docs = [
-            d
-            for d in subj.documents
-            if ctx.include_unpublished or getattr(d, "is_published", True)
+            d for d in subj.documents if ctx.include_unpublished or getattr(d, "is_published", True)
         ]
-        return [
-            _doc_to_out(d)
-            for d in sorted(docs, key=lambda doc: (doc.doc_order, doc.title))
-        ]
+        return [_doc_to_out(d) for d in sorted(docs, key=lambda doc: (doc.doc_order, doc.title))]

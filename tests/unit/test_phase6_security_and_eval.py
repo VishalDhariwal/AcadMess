@@ -43,6 +43,8 @@ def _auth_client(tmp_path: Path, *, token: str | None, protect_ui: bool = False)
 
     cfg = Settings(
         org_mode=False,
+        dev_owner_mode=True,
+        public_base_url="http://127.0.0.1:8080",
         storage_root=tmp_path / "storage",
         api_bearer_token=token,
         protect_ui=protect_ui,

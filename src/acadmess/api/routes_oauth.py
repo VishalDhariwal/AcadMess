@@ -1,7 +1,6 @@
 """OAuth 2.1 login, testing-mode scope picker, and multi-workspace consent routes."""
 
 import html
-import json
 import time
 import uuid
 from typing import Annotated
@@ -13,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import ContainerDep, PortalApiDep
 from acadmess.api.ui.icons import brand_logo_data_uri, icon_brand_logo
+from acadmess.api.ui.security import json_for_html_script
 from acadmess.auth.oauth_server import (
     AcadmessOAuthProvider,
     PendingConsentTx,
@@ -108,7 +108,7 @@ def _render_oauth_login_html(
             f'<option value="{html.escape(p)}">{html.escape(p)}</option>' for p in programs
         )
         sem_opts = "".join(f'<option value="{s}">Semester {s}</option>' for s in range(1, 9))
-        catalog_json = json.dumps(offerings)
+        catalog_json = json_for_html_script(offerings)
         scope_section = f"""
       <details style="background:#f8fafc;border:1px solid #dde2ec;
         border-radius:8px;padding:10px 12px;margin-top:12px;">
@@ -134,8 +134,9 @@ def _render_oauth_login_html(
         <select name="semester" id="sem-select">{sem_opts}</select>
         <div id="electives-box" style="margin-top:8px;"></div>
       </details>
+      <script type="application/json" id="oauth-catalog">{catalog_json}</script>
       <script>
-      const CATALOG = {catalog_json};
+      const CATALOG = JSON.parse(document.getElementById('oauth-catalog').textContent);
       function renderElectives() {{
         const u = document.getElementById('uni-select').value;
         const p = document.getElementById('prog-select').value;
@@ -146,20 +147,34 @@ def _render_oauth_login_html(
         );
         const cores = matches.filter(o => !o.is_elective);
         const elecs = matches.filter(o => o.is_elective);
-        let html = '<div style="font-size:0.8rem;color:#5a6578;margin-bottom:4px;">Core courses: ' +
-          (cores.length ? cores.map(c => c.code).join(', ') : 'None assigned yet') + '</div>';
+        const coreLine = document.createElement('div');
+        coreLine.style.cssText = 'font-size:0.8rem;color:#5a6578;margin-bottom:4px;';
+        coreLine.append(document.createTextNode('Core courses: '));
+        coreLine.append(document.createTextNode(
+          cores.length ? cores.map(c => c.code).join(', ') : 'None assigned yet'
+        ));
+        const fragment = document.createDocumentFragment();
+        fragment.append(coreLine);
         if (elecs.length) {{
-          html += '<div style="font-size:0.82rem;font-weight:600;' +
-            'margin-top:6px;">Choose Electives:</div>';
+          const heading = document.createElement('div');
+          heading.style.cssText = 'font-size:0.82rem;font-weight:600;margin-top:6px;';
+          heading.textContent = 'Choose Electives:';
+          fragment.append(heading);
           elecs.forEach(e => {{
-            html += `<label style="display:flex;align-items:center;font-weight:400;">
-              <input type="checkbox" name="elective_ids" value="${{e.subject_id}}"
-                style="width:auto;margin-right:6px;" />
-              ${{e.code}} — ${{e.name}}
-            </label>`;
+            const label = document.createElement('label');
+            label.style.cssText = 'display:flex;align-items:center;font-weight:400;';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.name = 'elective_ids';
+            checkbox.value = String(e.subject_id || '');
+            checkbox.style.cssText = 'width:auto;margin-right:6px;';
+            label.append(checkbox, document.createTextNode(
+              String(e.code || '') + ' — ' + String(e.name || '')
+            ));
+            fragment.append(label);
           }});
         }}
-        box.innerHTML = html;
+        box.replaceChildren(fragment);
       }}
       ['uni-select', 'prog-select', 'sem-select'].forEach(id =>
         document.getElementById(id).addEventListener('change', renderElectives)
