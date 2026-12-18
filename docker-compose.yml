@@ -67,7 +67,9 @@ services:
     profiles: [app]
     restart: unless-stopped
     user: "10001:10001"
-    env_file: [.env]
+    env_file:
+      - path: .env
+        required: false
     environment:
       ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
       ACADMESS_LIBREOFFICE_MODE: local
@@ -99,7 +101,9 @@ services:
     profiles: [app]
     restart: unless-stopped
     user: "10001:10001"
-    env_file: [.env]
+    env_file:
+      - path: .env
+        required: false
     environment:
       ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
       ACADMESS_LIBREOFFICE_MODE: local
