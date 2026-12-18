@@ -89,6 +89,7 @@ class DocumentOut(BaseModel):
     version_number: int = 1
     previous_version_id: uuid.UUID | None = None
     file_size_bytes: int = 0
+    uploaded_by_user_id: uuid.UUID | None = None
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
 
@@ -203,3 +204,67 @@ class InviteCodeOut(BaseModel):
 
 class RedeemInviteRequest(BaseModel):
     code: str = Field(..., min_length=2, max_length=64)
+
+
+class StudyGroupCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    is_discoverable: bool = True
+    is_public: bool = False
+    require_publish_approval: bool = False
+
+
+class StudyGroupUpdate(BaseModel):
+    name: str | None = Field(None, min_length=2, max_length=120)
+    is_discoverable: bool | None = None
+    is_public: bool | None = None
+    require_publish_approval: bool | None = None
+
+
+class GroupSearchOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    is_public: bool
+    member_count: int
+    subject_count: int
+    already_member: bool = False
+    has_pending_request: bool = False
+
+
+class GroupJoinRequestCreate(BaseModel):
+    message: str | None = Field(None, max_length=300)
+
+
+class GroupJoinRequestOut(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    status: str
+    message: str | None = None
+    created_at: datetime | None = None
+
+
+class SharePersonalDocsRequest(BaseModel):
+    document_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    subject_ids: list[uuid.UUID] = Field(default_factory=list, max_length=25)
+    target_subject_code: str | None = Field(None, max_length=64)
+    target_subject_name: str | None = Field(None, max_length=255)
+    publish: bool = True
+
+
+class PersonalSubjectTreeOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    documents: list[DocumentOut] = Field(default_factory=list)
+
+
+class GroupInviteOut(BaseModel):
+    workspace_id: uuid.UUID
+    code: str
+    expires_at: datetime
+    seconds_remaining: int
+    join_url: str
+    is_owner: bool = False

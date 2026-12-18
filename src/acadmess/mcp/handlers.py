@@ -296,7 +296,10 @@ class AcademicToolHandler:
                 if asset is None:
                     raise ValueError(f"VisualAsset {asset_id} not found.")
                 doc = asset.page.document
-                if not active_scope.allows_subject(doc.subject_id):
+                if (
+                    not active_scope.allows_subject(doc.subject_id)
+                    or not active_scope.allows_document(doc.id)
+                ):
                     raise AccessDeniedError("Access denied to visual asset.")
                 if not active_scope.include_unpublished and not getattr(
                     doc, "is_published", True

@@ -194,9 +194,10 @@ def test_org_mode_blocks_unauthenticated_and_non_admin_users(tmp_path: Path) -> 
     client, cfg, student_id, doc_id, _offerings, _doc = _build_org_admin_client(tmp_path)
 
     # Unauthenticated UI redirects to /login; REST API returns 401
-    ui_resp = client.get("/", follow_redirects=False)
+    assert client.get("/").status_code == 200
+    ui_resp = client.get("/app", follow_redirects=False)
     assert ui_resp.status_code == 303
-    assert ui_resp.headers["location"] == "/login"
+    assert ui_resp.headers["location"] == "/login?next=%2Fapp"
 
     assert client.get("/api/subjects").status_code == 401
     assert client.post("/api/curriculum", json={}).status_code == 401
@@ -216,7 +217,7 @@ def test_org_mode_blocks_unauthenticated_and_non_admin_users(tmp_path: Path) -> 
     )
     client.cookies.set(ADMIN_COOKIE_NAME, stu_tok)
     assert client.get("/api/subjects").status_code == 403
-    assert client.get("/").status_code == 403
+    assert client.get("/app").status_code == 403
 
 
 def test_admin_login_curriculum_and_publish_toggle_flow(tmp_path: Path) -> None:
@@ -224,7 +225,8 @@ def test_admin_login_curriculum_and_publish_toggle_flow(tmp_path: Path) -> None:
 
     login_page = client.get("/admin/login")
     assert login_page.status_code == 200
-    assert "Acadmess Admin Login" in login_page.text
+    assert "Faculty and admin sign in" in login_page.text
+    assert "Faculty / Admin Email" not in login_page.text
 
     bad = client.post(
         "/admin/login",
@@ -238,11 +240,11 @@ def test_admin_login_curriculum_and_publish_toggle_flow(tmp_path: Path) -> None:
         follow_redirects=False,
     )
     assert ok.status_code == 303
-    assert ok.headers["location"] == "/"
+    assert ok.headers["location"] == "/app"
     assert ADMIN_COOKIE_NAME in ok.cookies
 
     # Admin can now view dashboard, assign semester curriculum, and toggle publish state
-    dash = client.get("/")
+    dash = client.get("/app")
     assert dash.status_code == 200
     assert "Semester Curriculum" in dash.text
 

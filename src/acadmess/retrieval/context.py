@@ -118,6 +118,8 @@ class ContextService:
         for doc in sorted(subj.documents, key=lambda d: (d.doc_order, d.title)):
             if doc.ingestion_status != "ready":
                 continue
+            if scope is not None and not scope.allows_document(doc.id):
+                continue
             if not include_unpub and not getattr(doc, "is_published", True):
                 continue
             pages = [
@@ -200,7 +202,7 @@ class ContextService:
         if doc is None:
             raise ValueError(f"Document {document_id} not found.")
         if scope is not None:
-            if not scope.allows_subject(doc.subject_id):
+            if not scope.allows_subject(doc.subject_id) or not scope.allows_document(doc.id):
                 raise AccessDeniedError("Access denied to document.")
             if not scope.include_unpublished and not getattr(doc, "is_published", True):
                 raise AccessDeniedError("Document is not published.")

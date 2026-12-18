@@ -49,6 +49,11 @@ def _get_scoped_document(
             detail=f"Document {document_id} not found.",
         )
     ctx.assert_subject_access(doc.subject, write=write)
+    if write and not ctx.can_modify_document(doc):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Group members can only modify or delete documents they uploaded.",
+        )
     if not ctx.include_unpublished and not getattr(doc, "is_published", True):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -73,6 +78,7 @@ def _doc_to_out(doc: Document) -> DocumentOut:
         version_number=getattr(doc, "version_number", None) or 1,
         previous_version_id=getattr(doc, "previous_version_id", None),
         file_size_bytes=getattr(doc, "file_size_bytes", 0) or 0,
+        uploaded_by_user_id=getattr(doc, "uploaded_by_user_id", None),
         metadata_json=doc.metadata_json,
         created_at=doc.created_at,
     )
@@ -215,6 +221,7 @@ def _enqueue_upload_job(
         doc = Document(
             id=doc_id,
             workspace_id=getattr(subject, "workspace_id", None),
+            uploaded_by_user_id=ctx.user.id if ctx.user is not None else None,
             subject_id=subject.id,
             unit_id=unit.id if unit else (parent_doc.unit_id if parent_doc else None),
             version_group_id=version_group_id,
@@ -258,6 +265,7 @@ def _enqueue_upload_job(
             source_storage_key=src_key,
             source_filename=filename,
             workspace_id=getattr(subject, "workspace_id", None),
+            uploaded_by_user_id=ctx.user.id if ctx.user is not None else None,
             render_pages=render_pages,
             embed=embed,
             force=force,
@@ -362,6 +370,13 @@ def upload_document(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Instructor, owner, or admin privileges required to upload documents.",
         )
+    if (
+        ctx.active_workspace is not None
+        and ctx.active_workspace.kind == "group"
+        and getattr(ctx.active_workspace, "require_publish_approval", False)
+        and ctx.role != "owner"
+    ):
+        is_published = False
     filename, payload = _read_validated_upload(file)
     if async_mode:
         return _enqueue_upload_job(
@@ -415,6 +430,7 @@ def upload_document(
                     doc_order=doc_order,
                     title=title,
                     is_published=is_published,
+                    uploaded_by_user_id=ctx.user.id if ctx.user is not None else None,
                     parent_document_id=parent_document_id,
                     render_pages=render_pages,
                     embed=embed,
@@ -489,6 +505,7 @@ def upload_document_version(
                     doc_order=parent_doc.doc_order,
                     title=title or parent_doc.title,
                     is_published=False,
+                    uploaded_by_user_id=ctx.user.id if ctx.user is not None else None,
                     parent_document_id=document_id,
                     render_pages=render_pages,
                     embed=embed,
@@ -551,6 +568,17 @@ def update_document(
         if payload.title is not None:
             doc.title = payload.title.strip()
         if payload.is_published is not None:
+            if (
+                payload.is_published
+                and ctx.active_workspace is not None
+                and ctx.active_workspace.kind == "group"
+                and getattr(ctx.active_workspace, "require_publish_approval", False)
+                and ctx.role != "owner"
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Group leader approval is required to publish documents.",
+                )
             _set_document_published(session, doc, payload.is_published)
         session.flush()
         return _doc_to_out(doc)
@@ -769,7 +797,14 @@ def get_page_image(
                 detail=f"Rendered image not found for page {page_id}.",
             )
         pdoc = getattr(page, "document", None)
-        if (
+        shared_via_group = (
+            pdoc is not None
+            and ctx.user is not None
+            and ctx.container.group_service.user_can_read_document(
+                session, user_id=ctx.user.id, document_id=pdoc.id
+            )
+        )
+        if not shared_via_group and (
             ctx.is_workspace_scoped
             or ctx.allowed_subject_ids is not None
             or not ctx.can_edit_courses
@@ -806,13 +841,20 @@ def get_asset_image(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Asset image not found for {asset_id}.",
             )
-        if (
+        apage = getattr(asset, "page", None)
+        adoc = getattr(apage, "document", None) if apage is not None else None
+        shared_via_group = (
+            adoc is not None
+            and ctx.user is not None
+            and ctx.container.group_service.user_can_read_document(
+                session, user_id=ctx.user.id, document_id=adoc.id
+            )
+        )
+        if not shared_via_group and (
             ctx.is_workspace_scoped
             or ctx.allowed_subject_ids is not None
             or not ctx.can_edit_courses
         ):
-            apage = getattr(asset, "page", None)
-            adoc = getattr(apage, "document", None) if apage is not None else None
             ctx.assert_subject_access(getattr(adoc, "subject", None), write=False)
             if not ctx.include_unpublished and not getattr(adoc, "is_published", True):
                 raise HTTPException(
@@ -854,6 +896,11 @@ def update_asset(
             apage = getattr(asset, "page", None)
             adoc = getattr(apage, "document", None) if apage is not None else None
             ctx.assert_subject_access(getattr(adoc, "subject", None), write=True)
+            if adoc is not None and not ctx.can_modify_document(adoc):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Group members can only edit visual assets on their own uploads.",
+                )
 
         if payload.asset_type is not None:
             asset.asset_type = payload.asset_type

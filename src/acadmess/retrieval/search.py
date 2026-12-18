@@ -741,8 +741,18 @@ class RetrievalService:
         scope: AccessScope | None = None,
     ) -> SearchResponse:
         if scope is not None and not scope.is_admin:
-            dense = [c for c in dense if scope.allows_subject(c.citation.subject_id)]
-            lexical = [c for c in lexical if scope.allows_subject(c.citation.subject_id)]
+            dense = [
+                c
+                for c in dense
+                if scope.allows_subject(c.citation.subject_id)
+                and scope.allows_document(c.citation.document_id)
+            ]
+            lexical = [
+                c
+                for c in lexical
+                if scope.allows_subject(c.citation.subject_id)
+                and scope.allows_document(c.citation.document_id)
+            ]
 
         merged: dict[str, SearchCandidate] = {}
         for item in dense:

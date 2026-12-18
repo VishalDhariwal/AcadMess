@@ -17,6 +17,7 @@ class AccessScope(BaseModel):
     semester: int | None = None
     workspace_ids: frozenset[uuid.UUID] | None = None
     allowed_subject_ids: frozenset[uuid.UUID] | None = None
+    allowed_document_ids: frozenset[uuid.UUID] | None = None
     include_unpublished: bool = False
 
     @classmethod
@@ -34,6 +35,7 @@ class AccessScope(BaseModel):
         semester: int | None,
         allowed_subject_ids: set[uuid.UUID] | frozenset[uuid.UUID],
         workspace_ids: set[uuid.UUID] | frozenset[uuid.UUID] | None = None,
+        allowed_document_ids: set[uuid.UUID] | frozenset[uuid.UUID] | None = None,
     ) -> "AccessScope":
         """Strictly scoped access bound to a user's authorized subjects and workspaces."""
         return cls(
@@ -44,6 +46,9 @@ class AccessScope(BaseModel):
             semester=semester,
             workspace_ids=frozenset(workspace_ids) if workspace_ids is not None else None,
             allowed_subject_ids=frozenset(allowed_subject_ids),
+            allowed_document_ids=(
+                frozenset(allowed_document_ids) if allowed_document_ids is not None else None
+            ),
             include_unpublished=False,
         )
 
@@ -54,3 +59,11 @@ class AccessScope(BaseModel):
         if self.allowed_subject_ids is None:
             return False
         return subject_id in self.allowed_subject_ids
+
+    def allows_document(self, document_id: uuid.UUID) -> bool:
+        """Return True if this scope permits access to ``document_id``."""
+        if self.is_admin and self.allowed_document_ids is None:
+            return True
+        if self.allowed_document_ids is None:
+            return True
+        return document_id in self.allowed_document_ids

@@ -94,9 +94,11 @@ def test_bearer_auth_can_optionally_protect_ui(tmp_path: Path) -> None:
     client = _auth_client(tmp_path, token="ui-secret", protect_ui=True)
     with client:
         assert client.get("/healthz").status_code == 200
-        assert client.get("/").status_code == 401
+        assert client.get("/").status_code == 200
+        # Single-user mode allows local dashboard access; the public landing is always open.
+        assert client.get("/app").status_code == 200
         assert (
-            client.get("/", headers={"Authorization": "Bearer ui-secret"}).status_code == 200
+            client.get("/app", headers={"Authorization": "Bearer ui-secret"}).status_code == 200
         )
 
 

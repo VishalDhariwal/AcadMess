@@ -43,7 +43,14 @@ def slide_inspector(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Document {document_id} not found.",
             )
-        ctx.assert_subject_access(doc.subject, write=True)
+        shared_via_group = (
+            ctx.user is not None
+            and ctx.container.group_service.user_can_read_document(
+                session, user_id=ctx.user.id, document_id=doc.id
+            )
+        )
+        if not shared_via_group:
+            ctx.assert_subject_access(doc.subject, write=True)
 
         group_id = getattr(doc, "version_group_id", None)
         if group_id is not None:

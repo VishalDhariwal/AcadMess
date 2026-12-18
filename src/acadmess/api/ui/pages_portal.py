@@ -1,7 +1,13 @@
 """Separate-route SaaS portal pages (Dashboard, Subjects, Materials, Connect, Settings, Admin)."""
 
+# HTML and JavaScript templates are intentionally kept as readable markup.
+# ruff: noqa: E501
+
+import json
+
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
+from sqlalchemy import select
 
 from acadmess.api.deps import PortalContext, PortalUiDep
 from acadmess.api.ui.components import (
@@ -28,6 +34,7 @@ from acadmess.api.ui.icons import (
     icon_plus,
     icon_upload,
 )
+from acadmess.db.models import OAuthClient, OAuthToken
 
 router = APIRouter(tags=["portal-ui"])
 
@@ -82,6 +89,38 @@ def _render_subject_cards(
     cards: list[str] = []
     for idx, s in enumerate(items):
         s_docs = snap.docs_by_subj.get(s.id, [])
+        course_publish_controls = ""
+        if (
+            ctx.can_edit_courses
+            and ctx.active_workspace is not None
+            and ctx.active_workspace.kind == "personal"
+        ):
+            latest_by_group = {}
+            for doc in s_docs:
+                if not ctx.can_modify_document(doc):
+                    continue
+                version_group = getattr(doc, "version_group_id", None) or doc.id
+                previous = latest_by_group.get(version_group)
+                if previous is None or getattr(doc, "version_number", 1) > getattr(
+                    previous, "version_number", 1
+                ):
+                    latest_by_group[version_group] = doc
+            latest_docs = list(latest_by_group.values())
+            if latest_docs:
+                published_count = sum(1 for doc in latest_docs if is_doc_published(doc))
+                publish_target = published_count != len(latest_docs)
+                document_ids = esc(json.dumps([str(doc.id) for doc in latest_docs]))
+                action_label = (
+                    "Publish to ChatGPT" if publish_target else "Unpublish from ChatGPT"
+                )
+                course_publish_controls = f"""
+    <div class="subj-publish-control">
+      <span class="subj-publish-status">{published_count} of {len(latest_docs)} latest materials published</span>
+      <button type="button" class="text-action" data-document-ids="{document_ids}"
+        data-publish-target="{'true' if publish_target else 'false'}"
+        onclick="toggleSubjectPublished(this)">{action_label}</button>
+      <span class="status-msg" role="status" aria-live="polite"></span>
+    </div>"""
         s_units = snap.units_by_subj.get(s.id, [])
         s_offs = snap.offerings_by_subj.get(s.id, [])
         doc_word = "document" if len(s_docs) == 1 else "documents"
@@ -123,6 +162,7 @@ def _render_subject_cards(
     <span style="font-size:0.77rem;color:var(--muted);">{esc(s.term or s.university)}</span>
     <a class="btn btn-outline btn-sm" href="/ui/subjects/{s.id}">View subject &rarr;</a>
   </div>
+  {course_publish_controls}
 </div>"""
         )
     return f'<div class="subject-grid">{"".join(cards)}</div>'
@@ -138,6 +178,11 @@ def _render_materials_card(
     footer_link: str = "",
 ) -> str:
     docs = snap.docs[:limit] if limit is not None else snap.docs
+    is_group_ws = ctx.active_workspace is not None and ctx.active_workspace.kind == "group"
+    uploader_names = {
+        u.id: (u.full_name.strip() or u.email.split("@")[0])
+        for _mem, u in snap.members
+    }
     rows: list[str] = []
     for doc in docs:
         pub = is_doc_published(doc)
@@ -152,20 +197,26 @@ def _render_materials_card(
         )
         next_pub = "false" if pub else "true"
         pub_lbl = "Unpublish" if pub else "Publish"
+        uploader_id = getattr(doc, "uploaded_by_user_id", None)
+        uploader_lbl = ""
+        if is_group_ws and uploader_id is not None:
+            who = (
+                "You"
+                if ctx.user is not None and uploader_id == ctx.user.id
+                else uploader_names.get(uploader_id, "Member")
+            )
+            uploader_lbl = f" &middot; Uploaded by {esc(who)}"
 
         if ctx.can_edit_courses:
+            can_mod = ctx.can_modify_document(doc)
             name_html = (
                 f'<a href="/ui/documents/{doc.id}" style="font-weight:600;color:var(--text);">'
                 f"{esc(doc.title)}</a>"
                 f'<div style="font-size:0.76rem;color:var(--muted);">'
-                f"{esc(doc.source_filename)}</div>"
+                f"{esc(doc.source_filename)}{uploader_lbl}</div>"
             )
-            action_html = f"""
-<div class="row-menu-wrap">
-  <button type="button" class="icon-btn" onclick="toggleRowMenu(this)"
-    aria-label="Material actions">{icon_dots()}</button>
-  <div class="row-menu-pop">
-    <a class="popover-item" href="/ui/documents/{doc.id}">Inspect Slides</a>
+            mod_actions = (
+                f"""
     <button type="button" class="popover-item"
       onclick="toggleDocPublish('{doc.id}', {next_pub})">{pub_lbl}</button>
     <button type="button" class="popover-item"
@@ -177,7 +228,17 @@ def _render_materials_card(
     <button type="button" class="popover-item danger"
       data-doc-id="{doc.id}"
       data-doc-title="{esc(doc.title)}"
-      onclick="deleteDocFromEl(this)">Delete</button>
+      onclick="deleteDocFromEl(this)">Delete</button>"""
+                if can_mod
+                else '<div class="popover-item" style="color:var(--muted);cursor:default;">'
+                "Owner/Uploader only</div>"
+            )
+            action_html = f"""
+<div class="row-menu-wrap">
+  <button type="button" class="icon-btn" onclick="toggleRowMenu(this)"
+    aria-label="Material actions">{icon_dots()}</button>
+  <div class="row-menu-pop">
+    <a class="popover-item" href="/ui/documents/{doc.id}">Inspect Slides</a>{mod_actions}
   </div>
 </div>"""
         else:
@@ -259,6 +320,29 @@ def _render_materials_card(
 
 _MATERIALS_FILTER_JS = """
 let activeMatFilter = 'all';
+async function toggleSubjectPublished(button) {
+  const docIds = JSON.parse(button.dataset.documentIds || '[]');
+  const target = button.dataset.publishTarget === 'true';
+  const status = button.parentElement.querySelector('.status-msg');
+  if (!docIds.length) return;
+  button.disabled = true;
+  if (status) { status.classList.remove('err'); status.textContent = 'Updating course materials…'; }
+  try {
+    for (const id of docIds) {
+      const response = await fetch('/api/documents/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({is_published: target})
+      });
+      if (!response.ok) throw new Error(await response.text());
+    }
+    location.reload();
+  } catch (error) {
+    button.disabled = false;
+    if (status) { status.classList.add('err'); status.textContent = 'Could not update every material. Refresh to see the saved status.'; }
+  }
+}
+
 function applyMaterialFilters() {
   const inlineQ = (document.getElementById('mat-inline-search')?.value || '').trim().toLowerCase();
   const topQ = (document.getElementById('global-search-input')?.value || '').trim().toLowerCase();
@@ -297,7 +381,7 @@ document.getElementById('mat-status-filter')?.addEventListener('change', applyMa
 """
 
 
-@router.get("/", response_class=HTMLResponse)
+@router.get("/app", response_class=HTMLResponse)
 def portal_dashboard(ctx: PortalUiDep) -> HTMLResponse:
     snap = load_portal_snapshot(ctx)
     first_name = "there"
@@ -346,8 +430,12 @@ def portal_dashboard(ctx: PortalUiDep) -> HTMLResponse:
 
     fourth_kpi = (
         f'<div class="kpi-cell"><div class="stat-ico ico-slate">{icon_database(19)}</div>'
-        f'<div><div class="kpi-val">{snap.quota.used_mb} / {snap.quota.max_mb:g} MB</div>'
-        f'<div class="kpi-sub">{snap.quota.percent_used}% Storage used</div></div></div>'
+        f'<div><div class="kpi-val">'
+        f'{"Unlimited" if snap.quota.max_storage_bytes <= 0 else f"{snap.quota.used_mb} / {snap.quota.max_mb:g} MB"}'
+        f"</div>"
+        f'<div class="kpi-sub">'
+        f'{f"{snap.quota.used_mb} MB used" if snap.quota.max_storage_bytes <= 0 else f"{snap.quota.percent_used}% Storage used"}'
+        f"</div></div></div>"
         if snap.quota is not None
         else f'<div class="kpi-cell"><div class="stat-ico ico-amber">{icon_file(19)}</div>'
         f'<div><div class="kpi-val">{snap.draft_count} Draft</div>'
@@ -454,7 +542,7 @@ window.applyPageSearch = (q) => {
         title="Subjects",
         active_nav="subjects",
         body_html=body_html,
-        extra_script=search_js,
+        extra_script=_MATERIALS_FILTER_JS + search_js,
     )
 
 
@@ -503,84 +591,189 @@ def portal_materials_page(ctx: PortalUiDep, q: str = Query(default="")) -> HTMLR
 def portal_connect_page(ctx: PortalUiDep) -> HTMLResponse:
     snap = load_portal_snapshot(ctx)
     mcp_url = f"{ctx.container.settings.public_base_url.rstrip('/')}/mcp/"
-    ws_note = ""
-    if ctx.active_workspace is not None:
-        ws_note = (
-            f"<p style='margin:0 0 14px;color:var(--text-secondary);'>"
-            f"Active workspace: <strong>{esc(ctx.active_workspace.name)}</strong> "
-            f"<span class='badge type'>{esc(ctx.active_workspace.kind)} / "
-            f"{esc(ctx.role)}</span></p>"
-        )
-    join_card = ""
+    active_tokens = []
+    oauth_clients: list[OAuthClient] = []
     if ctx.user is not None:
-        join_card = """
-<div class="card card-pad">
-  <h2 class="section-title" style="margin-bottom:6px;">
-    Join a University Semester with Invite Code
-  </h2>
-  <p style="margin:0 0 12px;color:var(--muted);font-size:0.88rem;">
-    Enter a semester invite code from your University Admin to attach that institutional workspace.
-  </p>
-  <form id="connect-join-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-    <input class="form-input" name="code" placeholder="e.g. UNIA-S5-A1B2C3"
-      style="max-width:280px;" required />
-    <button type="submit" class="btn btn-primary">Join University Workspace</button>
-    <span id="connect-join-status" class="status-msg"></span>
-  </form>
+        with ctx.container.session_provider() as session:
+            active_tokens = list(
+                session.scalars(
+                    select(OAuthToken).where(
+                        OAuthToken.user_id == ctx.user.id,
+                        OAuthToken.revoked.is_(False),
+                    )
+                ).all()
+            )
+            client_ids = {token.client_id for token in active_tokens}
+            if client_ids:
+                oauth_clients = list(
+                    session.scalars(
+                        select(OAuthClient).where(OAuthClient.client_id.in_(client_ids))
+                    ).all()
+                )
+
+    workspace_names = {str(workspace.id): workspace.name for workspace, _ in ctx.memberships}
+    tokens_by_client: dict[str, list[OAuthToken]] = {}
+    for token in active_tokens:
+        tokens_by_client.setdefault(token.client_id, []).append(token)
+
+    connection_rows: list[dict[str, str]] = []
+    client_by_id = {client.client_id: client for client in oauth_clients}
+    for client_id, tokens in tokens_by_client.items():
+        client = client_by_id.get(client_id)
+        client_info = client.client_info_json if client else {}
+        name = str(client_info.get("client_name") or "External AI assistant")
+        workspace_ids = {
+            str(workspace_id)
+            for token in tokens
+            for workspace_id in (token.authorized_workspace_ids_json or [])
+        }
+        names = sorted(
+            workspace_names[workspace_id]
+            for workspace_id in workspace_ids
+            if workspace_id in workspace_names
+        )
+        connection_rows.append(
+            {
+                "client_id": client_id,
+                "name": name,
+                "workspaces": ", ".join(names) if names else "No current workspace access",
+            }
+        )
+
+    def _render_connections(provider: str) -> str:
+        provider_clients = [
+            connection
+            for connection in connection_rows
+            if provider in connection["name"].lower()
+            or (provider == "chatgpt" and "openai" in connection["name"].lower())
+            or (provider == "claude" and "anthropic" in connection["name"].lower())
+        ]
+        if not provider_clients:
+            return '<div class="connect-status connect-status-idle"><span class="connect-status-dot"></span>Not connected</div>'
+        return "".join(
+            f"""
+<div class="connect-authorization-row">
+  <div class="connect-auth-main"><span class="connect-status connect-status-active"><span class="connect-status-dot"></span>Authorized</span>
+    <strong>{esc(connection['name'])}</strong><span class="connect-auth-scope">Workspaces: {esc(connection['workspaces'])}</span>
+  </div>
+  <button type="button" class="btn btn-outline btn-sm connect-revoke" data-client-id="{esc(connection['client_id'])}">Disconnect</button>
 </div>"""
+            for connection in provider_clients
+        )
+
+    chatgpt_connections = _render_connections("chatgpt")
+    claude_connections = _render_connections("claude")
+    known_ids = {
+        connection["client_id"]
+        for connection in connection_rows
+        if "chatgpt" in connection["name"].lower()
+        or "openai" in connection["name"].lower()
+        or "claude" in connection["name"].lower()
+        or "anthropic" in connection["name"].lower()
+    }
+    other_connections = "".join(
+        f"""
+<div class="connect-authorization-row">
+  <div class="connect-auth-main"><span class="connect-status connect-status-active"><span class="connect-status-dot"></span>Authorized</span>
+    <strong>{esc(connection['name'])}</strong><span class="connect-auth-scope">Workspaces: {esc(connection['workspaces'])}</span>
+  </div>
+  <button type="button" class="btn btn-outline btn-sm connect-revoke" data-client-id="{esc(connection['client_id'])}">Disconnect</button>
+</div>"""
+        for connection in connection_rows
+        if connection["client_id"] not in known_ids
+    )
+
+    current_workspace = (
+        f"""<div class="connect-workspace-main"><span class="connect-workspace-icon">{icon_book(18)}</span>
+    <div><span class="connect-field-label">Active workspace</span><strong>{esc(ctx.active_workspace.name)}</strong></div></div>
+  <div class="connect-workspace-meta"><span class="badge type">{esc(ctx.active_workspace.kind.title())}</span><span class="badge">{esc(ctx.role.title())}</span></div>"""
+        if ctx.active_workspace is not None
+        else f"""<div class="connect-workspace-main"><span class="connect-workspace-icon">{icon_book(18)}</span>
+    <div><span class="connect-field-label">Active workspace</span><strong>None selected</strong></div></div>
+  <div class="connect-workspace-meta"><span class="badge">Choose a workspace from the switcher</span></div>"""
+    )
+    scope_text = (
+        f"{len(ctx.allowed_subject_ids)} authorized subjects in this workspace"
+        if ctx.allowed_subject_ids is not None
+        else "All materials available to your current workspace role"
+    )
+    guide_url = esc(mcp_url)
 
     body_html = f"""
-<div class="hero-row">
-  <div>
-    <h1 class="hero-title">Connect to ChatGPT or Claude</h1>
-    <p class="hero-sub">
-      Grant external LLMs read-only OAuth 2.1 MCP access to your study library.
-    </p>
+<section class="connect-page" aria-labelledby="connect-page-title">
+  <header class="connect-page-header">
+    <div><div class="connect-eyebrow">Acadmess MCP</div><h1 id="connect-page-title" class="hero-title">Connect your AI assistants</h1>
+      <p class="hero-sub">ChatGPT and Claude can access the Acadmess materials you authorize through MCP.</p>
+    </div>
+  </header>
+
+  <section class="card connect-scope-card" aria-label="Current workspace and access scope">
+    <div class="connect-scope-workspace">{current_workspace}</div>
+    <div class="connect-scope-description"><span class="connect-field-label">Current access scope</span><strong>{esc(scope_text)}</strong>
+      <p>When an assistant connects, you choose specific workspace(s) on Acadmess’s authorization screen. It can only access the workspaces you select.</p>
+    </div>
+  </section>
+
+  <section class="card connect-url-card" aria-labelledby="connect-url-title">
+    <div class="connect-url-heading"><div><h2 id="connect-url-title">Your MCP server URL</h2><p>Copy this URL into your assistant’s connector settings.</p></div>
+      <span class="connect-url-secure">OAuth protected</span>
+    </div>
+    <div class="connect-url-control"><code id="mcp-endpoint-url">{guide_url}</code><button type="button" class="btn btn-primary" onclick="copyMcpUrl()">Copy URL</button><span id="copy-mcp-msg" class="connect-copy-status" role="status" aria-live="polite"></span></div>
+  </section>
+
+  <div class="connect-provider-grid">
+    <section class="card connect-provider-card" aria-labelledby="chatgpt-title">
+      <header class="connect-provider-heading"><span class="connect-provider-icon connect-chatgpt-icon">G</span><div><h2 id="chatgpt-title">ChatGPT</h2><p>Connect as a custom MCP connector.</p></div></header>
+      <div class="connect-auth-list">{chatgpt_connections}</div>
+      <ol class="connect-steps" aria-label="ChatGPT setup steps">
+        <li><span>1</span><div><strong>Open ChatGPT connector settings</strong><details><summary>Show details</summary><p>Open Settings and find Apps or Plugins. Choose Add custom MCP server (some accounts show Apps → Create).</p></details></div></li>
+        <li><span>2</span><div><strong>Add Acadmess with the URL above</strong><details><summary>Show details</summary><p>Enter a name, paste the server URL, choose OAuth sign-in, then create the connector.</p></details></div></li>
+        <li><span>3</span><div><strong>Authorize, then ask about your materials</strong><details><summary>Show details</summary><p>Sign in to Acadmess and select the specific workspace(s) ChatGPT may access. Then add Acadmess in a chat and ask about those study materials. You can disconnect it here later.</p></details></div></li>
+      </ol>
+    </section>
+
+    <section class="card connect-provider-card" aria-labelledby="claude-title">
+      <header class="connect-provider-heading"><span class="connect-provider-icon connect-claude-icon">C</span><div><h2 id="claude-title">Claude</h2><p>Connect Acadmess as a remote MCP server.</p></div></header>
+      <div class="connect-auth-list">{claude_connections}</div>
+      <ol class="connect-steps connect-steps-claude" aria-label="Claude setup guide">
+        <li><span>1</span><div><strong>Open Claude connector settings</strong><details><summary>Show details</summary><p>Open Settings → Connectors (or Customize → Connectors) and choose Add custom connector.</p></details></div></li>
+        <li><span>2</span><div><strong>Add the Acadmess server URL</strong><details><summary>Show details</summary><p>Paste the URL shown above and use OAuth as the sign-in method.</p></details></div></li>
+        <li><span>3</span><div><strong>Authorize, then use Acadmess in a chat</strong><details><summary>Show details</summary><p>Sign in to Acadmess, select the workspace(s) Claude may access, then choose the Acadmess connector in a chat and ask about those materials.</p></details></div></li>
+      </ol>
+    </section>
   </div>
-</div>
-<div class="card card-pad">
-  {ws_note}
-  <label class="form-label">Hosted MCP Server URL</label>
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 16px;">
-    <code id="mcp-endpoint-url" style="flex:1;background:#111827;color:#f9fafb;
-      padding:11px 14px;border-radius:8px;font-size:0.9rem;">
-      {esc(mcp_url)}</code>
-    <button type="button" class="btn btn-primary" onclick="copyMcpUrl()">Copy URL</button>
-    <span id="copy-mcp-msg" class="status-msg"></span>
-  </div>
-  <ol style="margin:0;padding-left:20px;color:var(--text-secondary);
-    font-size:0.9rem;line-height:1.7;">
-    <li>Open <strong>ChatGPT</strong>
-      (Settings &rarr; Connectors &rarr; Add custom MCP server) or <strong>Claude</strong>.</li>
-    <li>Paste the <strong>Server URL</strong> above and choose
-      <strong>OAuth</strong> authentication.</li>
-    <li>Click <strong>Advanced OAuth settings &rarr; Retry discovery</strong>
-      and submit <strong>Create</strong>.</li>
-    <li>Sign in on Acadmess with your email/password and pick which workspace(s) to authorize.</li>
-  </ol>
-</div>
-{join_card}
-"""
-    join_js = """
-document.getElementById('connect-join-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const st = document.getElementById('connect-join-status');
-  const fd = new FormData(e.target);
-  const res = await fetch('/api/workspaces/join-invite', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ code: fd.get('code') })
+
+  {f'<section class="card connect-provider-card connect-other-card" aria-labelledby="other-connect-title"><div class="connect-provider-heading"><span class="connect-provider-icon">{icon_link(17)}</span><div><h2 id="other-connect-title">Other authorized assistants</h2><p>OAuth connections made by other MCP clients.</p></div></div><div class="connect-auth-list">{other_connections}</div></section>' if other_connections else ''}
+
+  <details class="card connect-troubleshooting">
+    <summary><span><strong>Troubleshooting</strong><small>Quick fixes if your assistant cannot connect</small></span></summary>
+    <ul><li>Confirm the assistant is using the complete MCP URL shown above.</li><li>Complete Acadmess sign-in and select at least one workspace during authorization.</li><li>If access was revoked, remove and add the connector again to authorize it.</li></ul>
+  </details>
+</section>"""
+    connect_js = """
+document.querySelectorAll('.connect-revoke').forEach((button) => {
+  button.addEventListener('click', async () => {
+    const clientId = button.dataset.clientId;
+    if (!clientId || !window.confirm('Disconnect this assistant from Acadmess?')) return;
+    button.disabled = true;
+    button.textContent = 'Disconnecting…';
+    const response = await fetch('/api/oauth/connections/' + encodeURIComponent(clientId) + '/revoke', { method: 'POST' });
+    if (response.ok) { location.reload(); return; }
+    button.disabled = false;
+    button.textContent = 'Disconnect';
+    const statusNode = document.createElement('span');
+    statusNode.className = 'connect-revoke-error';
+    statusNode.textContent = await response.text();
+    button.parentElement?.append(statusNode);
   });
-  if (res.ok) window.location.href = '/';
-  else { st.classList.add('err'); st.textContent = await res.text(); }
 });"""
     return _render_page(
         ctx,
         snap,
-        title="LLM Connection",
+        title="Connect AI assistants",
         active_nav="connect",
         body_html=body_html,
-        extra_script=join_js,
+        extra_script=connect_js,
     )
 
 
@@ -591,18 +784,34 @@ def portal_settings_page(ctx: PortalUiDep) -> HTMLResponse:
     quota_block = "<p style='color:var(--muted);'>Quota tracking enabled per workspace.</p>"
     if snap.quota is not None:
         q = snap.quota
+        st_val = (
+            f"{q.used_mb} MB / Unlimited"
+            if q.max_storage_bytes <= 0
+            else f"{q.used_mb} / {q.max_mb:g} MB"
+        )
+        st_sub = "Unlimited storage" if q.max_storage_bytes <= 0 else f"{q.percent_used}% Storage used"
+        doc_val = (
+            f"{q.used_documents} / Unlimited"
+            if q.max_documents <= 0
+            else f"{q.used_documents} / {q.max_documents}"
+        )
+        pg_val = (
+            f"{q.used_pages} / Unlimited"
+            if q.max_pages <= 0
+            else f"{q.used_pages} / {q.max_pages}"
+        )
         quota_block = f"""
 <div class="kpi-strip" style="grid-template-columns:repeat(3,1fr);margin-bottom:0;">
   <div class="kpi-cell">
-    <div><div class="kpi-val">{q.used_mb} / {q.max_mb:g} MB</div>
-    <div class="kpi-sub">{q.percent_used}% Storage used</div></div>
+    <div><div class="kpi-val">{st_val}</div>
+    <div class="kpi-sub">{st_sub}</div></div>
   </div>
   <div class="kpi-cell">
-    <div><div class="kpi-val">{q.used_documents} / {q.max_documents}</div>
+    <div><div class="kpi-val">{doc_val}</div>
     <div class="kpi-sub">Documents used</div></div>
   </div>
   <div class="kpi-cell">
-    <div><div class="kpi-val">{q.used_pages} / {q.max_pages}</div>
+    <div><div class="kpi-val">{pg_val}</div>
     <div class="kpi-sub">Pages indexed</div></div>
   </div>
 </div>"""
