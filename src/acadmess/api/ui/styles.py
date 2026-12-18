@@ -827,6 +827,16 @@ pre.code-block {
 .connect-url-control code { min-width: 0; flex: 1; overflow-wrap: anywhere; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text-secondary); font-size: .83rem; }
 .connect-url-control .btn { flex: 0 0 auto; }
 .connect-copy-status { min-width: 42px; color: var(--emerald-text); font-size: .74rem; }
+.connect-copy-status.is-error { color: var(--danger); }
+.local-copy-button { transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease; }
+.local-copy-button.is-copied { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+.local-copy-button.copy-failed { border-color: #fecaca; color: #b91c1c; }
+.local-pair-code { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 18px; margin: 14px 0; border: 1px solid #dbe3f2; border-radius: var(--radius-md); background: linear-gradient(120deg, #f3f5ff, #f8faff 68%, #f2f7ff); }
+.local-pair-code-main { display: grid; justify-items: start; gap: 6px; min-width: 0; }
+.local-pair-code-label { color: #59657c; font-size: .68rem; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+.local-pair-code-main code { display: inline-block; padding: 7px 11px; border: 1px solid #252f4b; border-radius: 8px; background: #17213b; color: #f8fafc; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.12rem; font-weight: 700; letter-spacing: .16em; }
+.local-pair-code-expiry { color: #67748b; font-size: .73rem; }
+.local-pair-code-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .connect-provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; align-items: start; }
 .connect-provider-card { min-width: 0; padding: 17px 18px; }
 .connect-provider-heading { justify-content: flex-start; }
@@ -863,6 +873,22 @@ pre.code-block {
 .connect-troubleshooting summary small { margin-top: 2px; color: var(--muted); font-size: .72rem; }
 .connect-troubleshooting ul { margin: 0; padding: 0 0 14px 18px; color: var(--muted); font-size: .75rem; line-height: 1.65; }
 .connect-troubleshooting li + li { margin-top: 3px; }
+.connect-tabs { display: inline-flex; gap: 6px; margin: 0 0 16px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.connect-tab { padding: 7px 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: .8rem; font-weight: 650; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.connect-tab:hover { color: var(--text); }
+.connect-tab.is-active { background: var(--accent-soft); color: var(--accent-text); }
+.connect-tab-panel[hidden] { display: none; }
+.connect-guide-card { padding: 19px 21px; }
+.connect-guide-card h2 { margin: 0 0 4px; font-size: 1rem; }
+.connect-guide-intro { margin: 0 0 16px; color: var(--muted); font-size: .8rem; }
+.connect-guide-steps { display: grid; gap: 18px; }
+.connect-guide-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.connect-guide-step:first-child { padding-top: 0; border-top: 0; }
+.connect-guide-num { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-size: .78rem; font-weight: 750; }
+.connect-guide-step h3 { margin: 2px 0 6px; font-size: .88rem; }
+.connect-guide-step p, .connect-guide-step ul { margin: 0 0 10px; color: var(--muted); font-size: .79rem; line-height: 1.55; }
+.connect-guide-step ul { padding-left: 18px; }
+.connect-guide-shot { display: block; width: min(100%, 460px); height: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
 
 /* Personal Library share modal */
 .share-personal-dialog { width: min(600px, 100%); max-height: min(86vh, 760px); overflow: hidden; display: flex; flex-direction: column; }
@@ -901,6 +927,9 @@ pre.code-block {
   .connect-scope-card { grid-template-columns: 1fr; gap: 12px; }
   .connect-scope-description { padding: 12px 0 0; border-top: 1px solid var(--border); border-left: 0; }
   .connect-provider-grid { grid-template-columns: 1fr; }
+  .connect-url-control { flex-wrap: wrap; }
+  .connect-url-control code { flex-basis: 100%; }
+  .local-pair-code { align-items: flex-start; flex-direction: column; }
 }
 @media (max-width: 700px) {
   .groups-page-header, .group-detail-header { align-items: flex-start; flex-direction: column; }

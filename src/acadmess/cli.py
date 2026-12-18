@@ -19,6 +19,7 @@ from acadmess.db.session import check_database_extensions, create_db_engine, ses
 from acadmess.ingestion.factory import build_ingestion_service
 from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.mcp.server import build_mcp_server
+from acadmess.providers.embeddings import build_embedding_provider
 from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
@@ -40,6 +41,7 @@ admin_app = typer.Typer(help="Bootstrap admin accounts")
 user_app = typer.Typer(help="Manage users and course enrollments")
 workspace_app = typer.Typer(help="Manage personal & university workspaces, invites, and quotas")
 worker_app = typer.Typer(help="Run isolated background document-processing workers")
+local_app = typer.Typer(help="Local deployment utilities")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
@@ -54,6 +56,18 @@ app.add_typer(admin_app, name="admin")
 app.add_typer(user_app, name="user")
 app.add_typer(workspace_app, name="workspace")
 app.add_typer(worker_app, name="worker")
+app.add_typer(local_app, name="local")
+
+
+@local_app.command("model-warm")
+def local_model_warm() -> None:
+    """Download/cache the configured local embedding model before first use."""
+    cfg = get_settings()
+    if cfg.deployment_mode != "local":
+        raise typer.BadParameter("This command is only available in local deployment mode.")
+    provider = build_embedding_provider(cfg)
+    provider.embed_query("Acadmess local model readiness check")
+    typer.echo(f"Embedding model ready: {provider.model_name}")
 
 
 @app.command("info")
@@ -93,9 +107,7 @@ def subject_create(
         str, typer.Option("--university", help="University identifier")
     ] = "Default",
     term: Annotated[str | None, typer.Option("--term", help="Semester/term")] = None,
-    description: Annotated[
-        str | None, typer.Option("--description", help="Course summary")
-    ] = None,
+    description: Annotated[str | None, typer.Option("--description", help="Course summary")] = None,
 ) -> None:
     """Create a new course subject."""
     svc = CourseService()
@@ -108,9 +120,7 @@ def subject_create(
             term=term,
             description=description,
         )
-        typer.echo(
-            f"Created subject [{subj.university}] {subj.code}: {subj.name} (id={subj.id})"
-        )
+        typer.echo(f"Created subject [{subj.university}] {subj.code}: {subj.name} (id={subj.id})")
 
 
 @subject_app.command("list")
@@ -127,9 +137,7 @@ def subject_list(
             return
         for subj in subjects:
             term_part = f" [{subj.term}]" if subj.term else ""
-            typer.echo(
-                f"[{subj.university}] {subj.code}: {subj.name}{term_part} (id={subj.id})"
-            )
+            typer.echo(f"[{subj.university}] {subj.code}: {subj.name}{term_part} (id={subj.id})")
 
 
 @curriculum_app.command("assign")
@@ -448,7 +456,7 @@ def api_serve(
 @worker_app.command("run")
 def worker_run(
     poll_interval: Annotated[float, typer.Option("--poll-interval", min=0.1)] = 2.0,
-    once: Annotated[bool, typer.Option("--once", help="Process at most one queued task")]=False,
+    once: Annotated[bool, typer.Option("--once", help="Process at most one queued task")] = False,
 ) -> None:
     """Run the database-backed ingestion worker outside the public API process."""
     from acadmess.api.deps import ApiContainer
@@ -490,9 +498,7 @@ def admin_create(
 def user_create(
     email: Annotated[str, typer.Option("--email", help="User email")],
     name: Annotated[str, typer.Option("--name", help="Full name")],
-    password: Annotated[
-        str, typer.Option("--password", prompt=True, hide_input=True)
-    ],
+    password: Annotated[str, typer.Option("--password", prompt=True, hide_input=True)],
     role: Annotated[str, typer.Option("--role", help="student|faculty|admin")] = "student",
     university: Annotated[str | None, typer.Option("--university")] = None,
     program: Annotated[str | None, typer.Option("--program")] = None,
@@ -657,9 +663,7 @@ def workspace_invite_create(
             semester=semester,
             max_uses=max_uses,
         )
-        typer.echo(
-            f"Invite code: {inv.code} ({ws.slug} | {inv.program} | Sem {inv.semester})"
-        )
+        typer.echo(f"Invite code: {inv.code} ({ws.slug} | {inv.program} | Sem {inv.semester})")
 
 
 if __name__ == "__main__":

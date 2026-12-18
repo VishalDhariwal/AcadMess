@@ -22,6 +22,7 @@ from acadmess.api.ui.icons import (
     svg,
 )
 from acadmess.api.ui.landing_styles import LANDING_STYLES
+from acadmess.api.ui.pages_local import render_local_home
 from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, verify_admin_session_token
 
 router = APIRouter(tags=["landing"])
@@ -44,13 +45,16 @@ def _render_navbar(is_authenticated: bool) -> str:
             ("contact", "Contact"),
         )
     )
+    links += '<li class="lp-local-mobile"><a href="/local">Run Locally</a></li>'
     if is_authenticated:
         actions = (
+            '<a class="lp-auth-local" href="/local">Run Locally</a>'
             '<a class="lp-button" href="/app">Open Dashboard'
-            f"{icon_arrow_right()}</a><a href=\"/logout\">Sign out</a>"
+            f'{icon_arrow_right()}</a><a href="/logout">Sign out</a>'
         )
     else:
         actions = (
+            '<a class="lp-auth-local" href="/local">Run Locally</a>'
             '<a class="lp-mobile-hide" href="/login">Login</a>'
             '<a class="lp-button" href="/signup">Get Started</a>'
         )
@@ -75,10 +79,7 @@ def _render_navbar(is_authenticated: bool) -> str:
 def _render_hero(is_authenticated: bool) -> str:
     primary_href = "/app" if is_authenticated else "/signup"
     primary_text = "Open Dashboard" if is_authenticated else "Get Started Free"
-    primary = (
-        f'<a class="lp-button" href="{primary_href}">{primary_text}'
-        f"{icon_arrow_right()}</a>"
-    )
+    primary = f'<a class="lp-button" href="{primary_href}">{primary_text}{icon_arrow_right()}</a>'
     compatibility = "".join(
         f'<span class="lp-compat-item">{icon_check_circle(14)}{label}</span>'
         for label in ("Works with ChatGPT", "Works with Claude", "MCP Compatible")
@@ -132,10 +133,26 @@ def _render_hero(is_authenticated: bool) -> str:
 
 def _render_problem() -> str:
     pain_points = (
-        ("01", "Scattered PDFs and slides", "Course material lives across folders, drives, and downloads."),
-        ("02", "The same uploads, again", "You keep reattaching the same files whenever you switch AI tools."),
-        ("03", "AI misses your syllabus", "General answers can miss the structure and language of your course."),
-        ("04", "Details are hard to find", "Finding the right lecture, slide, table, or note takes time."),
+        (
+            "01",
+            "Scattered PDFs and slides",
+            "Course material lives across folders, drives, and downloads.",
+        ),
+        (
+            "02",
+            "The same uploads, again",
+            "You keep reattaching the same files whenever you switch AI tools.",
+        ),
+        (
+            "03",
+            "AI misses your syllabus",
+            "General answers can miss the structure and language of your course.",
+        ),
+        (
+            "04",
+            "Details are hard to find",
+            "Finding the right lecture, slide, table, or note takes time.",
+        ),
     )
     cards = "".join(
         f'<article class="lp-pain-card" data-reveal="{("from-left" if int(number) % 2 else "from-right")}">'
@@ -192,9 +209,36 @@ def _render_stage_visual(stage: int) -> str:
 
 def _render_how_it_works() -> str:
     stages = (
-        ("Upload", "Bring your course materials together", "Add a batch of lecture PDFs, PowerPoint slides, and Word documents. Acadmess extracts their content and prepares them for your library.", ("PDF, PPTX, and DOCX batch uploads", "Draft queue preview before publishing", "Slide images and notes stay with their source")),
-        ("Organize", "Keep the structure of your course", "Arrange material around the way you study: subject, unit, lecture, and the page or slide where a detail appears.", ("Build a clear subject and unit tree", "Keep pages, slides, tables, and speaker notes", "Preserve document versions and source context")),
-        ("Connect", "Use the AI tools you already know", "Connect compatible clients through MCP so they can retrieve relevant course context with references to its source.", ("Connect ChatGPT, Claude, and other MCP clients", "Use local STDIO or OAuth 2.1 Streamable HTTP", "Keep retrieved material tied to its source")),
+        (
+            "Upload",
+            "Bring your course materials together",
+            "Add a batch of lecture PDFs, PowerPoint slides, and Word documents. Acadmess extracts their content and prepares them for your library.",
+            (
+                "PDF, PPTX, and DOCX batch uploads",
+                "Draft queue preview before publishing",
+                "Slide images and notes stay with their source",
+            ),
+        ),
+        (
+            "Organize",
+            "Keep the structure of your course",
+            "Arrange material around the way you study: subject, unit, lecture, and the page or slide where a detail appears.",
+            (
+                "Build a clear subject and unit tree",
+                "Keep pages, slides, tables, and speaker notes",
+                "Preserve document versions and source context",
+            ),
+        ),
+        (
+            "Connect",
+            "Use the AI tools you already know",
+            "Connect compatible clients through MCP so they can retrieve relevant course context with references to its source.",
+            (
+                "Connect ChatGPT, Claude, and other MCP clients",
+                "Use local STDIO or OAuth 2.1 Streamable HTTP",
+                "Keep retrieved material tied to its source",
+            ),
+        ),
     )
     tabs: list[str] = []
     copy_panels: list[str] = []
@@ -215,7 +259,7 @@ def _render_how_it_works() -> str:
         copy_panels.append(
             f'<article class="lp-step-copy-panel" data-copy-panel="{idx - 1}">'
             f'<span class="lp-stage-step">Step 0{idx}</span><h3>{heading}</h3>'
-            f"<p>{description}</p><ul class=\"lp-stage-list\">{bullet_html}</ul></article>"
+            f'<p>{description}</p><ul class="lp-stage-list">{bullet_html}</ul></article>'
         )
         visual_panels.append(
             f'<div class="lp-stage-panel" data-panel="{idx - 1}">'
@@ -233,11 +277,11 @@ def _render_how_it_works() -> str:
             </div></div>
             <div class="lp-step-tabs" role="group" aria-label="How Acadmess works" data-reveal-group>
               <span class="lp-step-track" aria-hidden="true"><span class="lp-step-progress" id="lp-step-progress"></span></span>
-              {''.join(tabs)}
+              {"".join(tabs)}
             </div>
-            <div class="lp-step-copy-stack" id="lp-step-copy-stack" aria-live="polite">{''.join(copy_panels)}</div>
+            <div class="lp-step-copy-stack" id="lp-step-copy-stack" aria-live="polite">{"".join(copy_panels)}</div>
           </div>
-          <div class="lp-stage" id="lp-stage-panel" aria-live="polite" data-reveal>{''.join(visual_panels)}</div>
+          <div class="lp-stage" id="lp-stage-panel" aria-live="polite" data-reveal>{"".join(visual_panels)}</div>
         </div>
       </div>
     </div>
@@ -306,7 +350,7 @@ def _render_capabilities() -> str:
         f'<button class="lp-cap-option{" active" if index == 0 else ""}" id="lp-cap-tab-{index}" '
         f'type="button" aria-controls="lp-cap-panel-{index}" data-cap-index="{index}">'
         f'<span class="lp-cap-option-number">0{index + 1}</span><span class="lp-cap-option-copy">'
-        f'<strong>{title}</strong><small>{description}</small></span></button>'
+        f"<strong>{title}</strong><small>{description}</small></span></button>"
         for index, (title, description, _) in enumerate(items)
     )
     panels = "".join(
@@ -421,10 +465,31 @@ def _render_final_cta(is_authenticated: bool) -> str:
 
 def _render_footer() -> str:
     groups = (
-        ("Product", (("Features", "#product"), ("How it works", "#how-it-works"), ("For Universities", "#universities"))),
-        ("Resources", (("About Acadmess", "#about"), ("Contact", "#contact"), ("GitHub Issues", GITHUB_ISSUES))),
+        (
+            "Product",
+            (
+                ("Features", "#product"),
+                ("How it works", "#how-it-works"),
+                ("For Universities", "#universities"),
+            ),
+        ),
+        (
+            "Resources",
+            (
+                ("About Acadmess", "#about"),
+                ("Contact", "#contact"),
+                ("GitHub Issues", GITHUB_ISSUES),
+            ),
+        ),
         ("Account", (("Log in", "/login"), ("Get Started", "/signup"), ("Open Dashboard", "/app"))),
-        ("Open Source", (("Repository", GITHUB_REPO), ("Report a Bug", GITHUB_NEW_ISSUE), ("Contributing Guide", GITHUB_CONTRIBUTING))),
+        (
+            "Open Source",
+            (
+                ("Repository", GITHUB_REPO),
+                ("Report a Bug", GITHUB_NEW_ISSUE),
+                ("Contributing Guide", GITHUB_CONTRIBUTING),
+            ),
+        ),
     )
     columns = "".join(
         f'<div class="lp-footer-col"><h3>{heading}</h3><ul>'
@@ -664,7 +729,7 @@ def _render_landing_page(is_authenticated: bool) -> str:
         '<meta name="description" content="Organize your academic materials and connect them to ChatGPT, Claude, and other MCP clients with course context and source references." />'
         '<meta name="theme-color" content="#ffffff" />'
         f'<link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />'
-        '<title>Acadmess — Your study materials. Every AI. One knowledge base.</title>'
+        "<title>Acadmess — Your study materials. Every AI. One knowledge base.</title>"
         f"<style>{LANDING_STYLES}</style></head><body>"
         + _render_navbar(is_authenticated)
         + _render_hero(is_authenticated)
@@ -684,6 +749,8 @@ def _render_landing_page(is_authenticated: bool) -> str:
 def landing_page(request: Request) -> HTMLResponse:
     """Render the public landing page without resolving portal or workspace data."""
     settings = request.app.state.container.settings
+    if settings.deployment_mode == "local":
+        return HTMLResponse(content=render_local_home())
     cookie_token = request.cookies.get(ADMIN_COOKIE_NAME)
     is_authenticated = not settings.org_mode or bool(
         cookie_token and verify_admin_session_token(cookie_token, settings.session_secret)

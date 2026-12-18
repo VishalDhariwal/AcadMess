@@ -1,13 +1,16 @@
 """FastAPI application factory assembling REST routes, Inspector UI, OAuth, and MCP."""
 
 from contextlib import asynccontextmanager
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from mcp.server.auth.routes import create_auth_routes, create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from acadmess.api.auth import BearerAuthMiddleware
 from acadmess.api.deps import ApiContainer
@@ -26,6 +29,51 @@ from acadmess.auth.oauth_server import AcadmessOAuthProvider
 from acadmess.auth.verifier import AcadmessTokenVerifier, build_http_scope_resolver
 from acadmess.mcp.handlers import AcademicToolHandler
 from acadmess.mcp.server import create_mcp_server
+
+
+class LocalOriginProtectionMiddleware:
+    """Reject cross-origin browser writes before auth/rate-limit/database middleware."""
+
+    def __init__(self, app: ASGIApp, *, enabled: bool) -> None:
+        self.app = app
+        self.enabled = enabled
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.enabled and scope["type"] == "http" and scope.get("method") in {
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        }:
+            headers = {
+                name.decode("latin-1").lower(): value.decode("latin-1")
+                for name, value in scope.get("headers", [])
+            }
+            origin = headers.get("origin")
+            fetch_site = headers.get("sec-fetch-site", "").lower()
+            request_host = headers.get("host", "").casefold()
+            forwarded_proto = headers.get("x-forwarded-proto", "").split(",", 1)[0]
+            request_scheme = (forwarded_proto or scope.get("scheme", "http")).casefold()
+            from_local_gateway = headers.get("x-acadmess-local-gateway") == "1"
+            blocked = fetch_site == "cross-site" and not origin
+            if origin:
+                parsed_origin = urlsplit(origin)
+                blocked = (
+                    not parsed_origin.netloc
+                    or parsed_origin.netloc.casefold() != request_host
+                    or (
+                        not from_local_gateway
+                        and parsed_origin.scheme.casefold() != request_scheme
+                    )
+                )
+            if blocked:
+                response = JSONResponse(
+                    {"detail": "Cross-origin requests are not allowed in local mode."},
+                    status_code=403,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 def create_app(
@@ -131,16 +179,21 @@ def create_app(
         # Existing SSR pages still contain inline scripts, event handlers and styles.
         # Enforce structural restrictions now; evaluate a strict script/style policy
         # in report-only mode before migrating those pages to nonces or static assets.
+        form_action = (
+            "form-action 'self' https: http://localhost:* http://127.0.0.1:*"
+            if request.url.path.startswith("/oauth/")
+            else "form-action 'self'"
+        )
         response.headers.setdefault(
             "Content-Security-Policy",
-            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+            f"object-src 'none'; base-uri 'self'; frame-ancestors 'none'; {form_action}",
         )
         response.headers.setdefault(
             "Content-Security-Policy-Report-Only",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
-            "form-action 'self'; worker-src 'self' blob:; media-src 'self' blob:",
+            f"object-src 'none'; base-uri 'self'; frame-ancestors 'none'; {form_action}; "
+            "worker-src 'self' blob:; media-src 'self' blob:",
         )
         return response
 
@@ -181,5 +234,16 @@ def create_app(
         max_request_bytes=cfg.max_request_body_mb * 1024 * 1024,
     )
     app.add_middleware(SensitiveRequestRateLimitMiddleware)
+
+    if cfg.deployment_mode == "local":
+        local_hosts = ["localhost", "127.0.0.1", "[::1]", "testserver"]
+        public_hostname = urlparse(cfg.public_base_url).hostname
+        if public_hostname and public_hostname not in local_hosts:
+            local_hosts.append(public_hostname)
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=local_hosts)
+    app.add_middleware(
+        LocalOriginProtectionMiddleware,
+        enabled=cfg.deployment_mode == "local",
+    )
 
     return app

@@ -373,8 +373,13 @@ def _render_admin_login_html(error: str | None = None, *, next_url: str = "/app"
     )
 
 
-@router.get("/login", response_class=HTMLResponse)
-def portal_login_page(next: str = Query(default="/app")) -> HTMLResponse:
+@router.get("/login", response_class=HTMLResponse, response_model=None)
+def portal_login_page(
+    container: ContainerDep,
+    next: str = Query(default="/app"),
+) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     return HTMLResponse(content=_render_portal_login_html(next_url=next))
 
 
@@ -386,6 +391,8 @@ def portal_login_submit(
     password: Annotated[str, Form(...)],
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     try:
@@ -422,10 +429,17 @@ def portal_login_submit(
     return resp
 
 
-@router.get("/signup", response_class=HTMLResponse)
+@router.get("/signup", response_class=HTMLResponse, response_model=None)
 def portal_signup_page(
-    next: str = Query(default="/app"), code: str = Query(default="")
-) -> HTMLResponse:
+    container: ContainerDep,
+    next: str = Query(default="/app"),
+    code: str = Query(default=""),
+) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(
+            url="/app",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     return HTMLResponse(content=_render_signup_html(next_url=next, invite_code=code))
 
 
@@ -439,6 +453,11 @@ def portal_signup_submit(
     invite_code: Annotated[str, Form()] = "",
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(
+            url="/app",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     cleaned_code = invite_code.strip()
@@ -554,8 +573,9 @@ def portal_signup_submit(
 
 @router.get("/logout")
 @router.post("/logout")
-def portal_logout() -> RedirectResponse:
-    resp = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+def portal_logout(container: ContainerDep) -> RedirectResponse:
+    target = "/app" if container.settings.deployment_mode == "local" else "/login"
+    resp = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
     resp.delete_cookie(ADMIN_COOKIE_NAME)
     resp.delete_cookie(WORKSPACE_COOKIE_NAME)
     return resp
@@ -604,12 +624,14 @@ def _resolve_join_invite(container: ContainerDep, code: str) -> tuple[str | None
         return ws.name, None
 
 
-@router.get("/join", response_class=HTMLResponse)
+@router.get("/join", response_class=HTMLResponse, response_model=None)
 def portal_join_page(
     request: Request,
     container: ContainerDep,
     code: str = Query(default=""),
 ) -> HTMLResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     cleaned = code.strip().upper()
     ws_name, err = _resolve_join_invite(container, cleaned)
     cookie = request.cookies.get(ADMIN_COOKIE_NAME)
@@ -682,6 +704,8 @@ def portal_join_submit(
     container: ContainerDep,
     code: Annotated[str, Form(...)],
 ) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     ctx = resolve_portal_context(request, container)
     enforce_account_limit(
         request,
@@ -771,8 +795,12 @@ def switch_portal_workspace(
     return resp
 
 
-@router.get("/admin/login", response_class=HTMLResponse)
-def admin_login_page(next: str = Query(default="/app")) -> HTMLResponse:
+@router.get("/admin/login", response_class=HTMLResponse, response_model=None)
+def admin_login_page(
+    container: ContainerDep, next: str = Query(default="/app")
+) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     return HTMLResponse(content=_render_admin_login_html(next_url=next))
 
 
@@ -784,6 +812,8 @@ def admin_login_submit(
     password: Annotated[str, Form(...)],
     next: Annotated[str, Form()] = "/app",
 ) -> HTMLResponse | RedirectResponse:
+    if container.settings.deployment_mode == "local":
+        return RedirectResponse(url="/app", status_code=status.HTTP_303_SEE_OTHER)
     enforce_account_limit(request, "auth", email)
     target = _safe_next_url(next)
     with container.session_provider() as session:
@@ -815,8 +845,9 @@ def admin_login_submit(
 
 @router.get("/admin/logout")
 @router.post("/admin/logout")
-def admin_logout() -> RedirectResponse:
-    resp = RedirectResponse(url="/admin/login", status_code=status.HTTP_303_SEE_OTHER)
+def admin_logout(container: ContainerDep) -> RedirectResponse:
+    target = "/app" if container.settings.deployment_mode == "local" else "/admin/login"
+    resp = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
     resp.delete_cookie(ADMIN_COOKIE_NAME)
     resp.delete_cookie(WORKSPACE_COOKIE_NAME)
     return resp
