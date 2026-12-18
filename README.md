@@ -33,9 +33,13 @@
 
 ## Why AcadMess?
 
-General-purpose LLMs know a subject broadly, but they don't know *your* professor's syllabus order, definitions, notation, diagrams, or worked examples. Uploading dozens of decks into every new chat wastes context and breaks across conversations.
+Studying for exams with AI usually breaks down in four ways — **AcadMess solves all four:**
+- **No upload limits:** Index your entire semester's `.pptx`, `.pdf`, and `.docx` files once instead of hitting per-chat file upload caps.
+- **No lost context across long chats:** Keep your course knowledge accessible across long conversations and brand-new chat threads without starting over.
+- **No scattered materials across AI tools:** Maintain one unified academic library and connect it to **ChatGPT**, **Claude**, or any MCP-compatible assistant.
+- **\$0 extra cost — just your laptop:** 100% free and open-source; runs locally with free Docker, local embeddings, and local PostgreSQL (no vector DB bills or extra API subscriptions).
 
-**AcadMess does not build another chatbot.** Instead, it gives your existing AI assistants (**ChatGPT**, **Claude Desktop**, or any MCP client) a structured, private academic retrieval layer:
+**AcadMess does not build another chatbot.** Instead, it gives your existing AI assistants a structured, private academic retrieval layer:
 1. **Upload once**: Add your subjects and upload `.pdf`, `.pptx`, or `.docx` lecture materials.
 2. **Connect your AI**: Link your workspace to ChatGPT (via HTTPS MCP + OAuth 2.1) or Claude Desktop (via local STDIO).
 3. **Study on-syllabus**: Ask questions naturally — AcadMess retrieves only the relevant slides, tables, speaker notes, and slide images with exact source citations.
@@ -69,14 +73,43 @@ Run the full AcadMess stack on your laptop **without installing Python, PostgreS
   ```
 Open **`http://localhost:8000`** and click **Get started** — Local Edition initializes your private workspace automatically with no account or login needed.
 
-### 3. Connect ChatGPT or Claude
-- **ChatGPT (HTTPS MCP)**: `./start.sh up` starts the MCP allowlist gateway and HTTPS tunnel automatically. Open **Integrations** (`http://localhost:8000/ui/connect`), paste the `https://.../mcp/` URL into ChatGPT's custom MCP connector, and enter the one-time approval code shown on screen.
-  - **Want a permanent URL that never changes across restarts?** Run `./start.sh ngrok-setup` (Windows: `.\start.ps1 ngrok-setup`) once and paste your free [ngrok authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Every future `up` will reuse your permanent `.ngrok-free.dev/mcp/` URL. Without ngrok, it falls back automatically to a temporary Cloudflare Quick Tunnel.
-- **Claude Desktop (Local STDIO, no tunnel needed)**:
+### 3. Connect ChatGPT (Permanent URL with ngrok)
+By default, `up` starts a temporary Cloudflare Quick Tunnel (`trycloudflare.com`, whose URL changes on restart). Follow these exact one-time steps to get a **permanent HTTPS URL** that never changes across restarts:
+
+#### macOS / Linux
+1. Create a free account at [ngrok.com](https://ngrok.com) and copy your authtoken from [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken).
+2. Inside your unzipped `acadmess-local` (or cloned `AcadMess`) folder, make sure AcadMess is started (`./start.sh up`), then run:
+   ```bash
+   ./start.sh ngrok-setup
+   ```
+3. Paste your ngrok authtoken at the hidden prompt and press **Enter**.
+4. Copy the printed permanent URL (`https://<your-domain>.ngrok-free.dev/mcp/`) — or find it anytime on `http://localhost:8000/ui/connect`. Every future `./start.sh up` will automatically reuse this same URL.
+
+#### Windows (PowerShell)
+1. Create a free account at [ngrok.com](https://ngrok.com) and copy your authtoken from [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken).
+2. Open PowerShell inside your unzipped `acadmess-local` (or cloned `AcadMess`) folder, make sure AcadMess is started (`.\start.ps1 up`), then run:
+   ```powershell
+   .\start.ps1 ngrok-setup
+   ```
+3. Paste your ngrok authtoken at the hidden prompt and press **Enter**.
+4. Copy the printed permanent URL (`https://<your-domain>.ngrok-free.dev/mcp/`) — or find it anytime on `http://localhost:8000/ui/connect`. Every future `.\start.ps1 up` will automatically reuse this same URL.
+
+#### Add AcadMess inside ChatGPT
+1. Open `http://localhost:8000/ui/connect` (also includes a visual **ChatGPT Setup Guide** tab).
+2. In ChatGPT, go to **Plugins** (or **Settings → Connectors**) → **+** → **Add custom MCP server**.
+3. Set **Name** to `AcadMess`, keep **Server URL** selected, paste your `https://<your-domain>.ngrok-free.dev/mcp/` URL, keep **Authentication** as `OAuth`, check **I understand and want to continue**, and click **Create as a plugin**.
+4. When ChatGPT opens AcadMess's authorization screen, enter the **One-time approval code** shown on `http://localhost:8000/ui/connect` and click **Authorize local workspace**.
+
+### 4. Connect Claude Desktop (Local STDIO, no tunnel needed)
+- **macOS / Linux**:
   ```bash
   ./start.sh claude-config local-owner@acadmess.invalid
   ```
-  Copy the printed `mcpServers` block into Claude Desktop's config file and restart Claude Desktop.
+- **Windows (PowerShell)**:
+  ```powershell
+  .\start.ps1 claude-config local-owner@acadmess.invalid
+  ```
+Copy the printed `mcpServers` block into Claude Desktop's `claude_desktop_config.json` and restart Claude Desktop.
 
 See [docs/LOCAL_EDITION.md](docs/LOCAL_EDITION.md) for backup, update (`./start.sh update`), reset, and privacy details.
 
