@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     )
 
     env_mode: Literal["dev", "production"] = "dev"
+    deployment_mode: Literal["hosted", "local"] = "hosted"
     org_mode: bool = False
     dev_owner_mode: bool = False
     allow_self_scope: bool = True
@@ -167,6 +168,28 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "ACADMESS_DEV_OWNER_MODE=true is allowed only with a loopback "
                     "ACADMESS_PUBLIC_BASE_URL."
+                )
+        if self.deployment_mode == "local":
+            if self.storage_backend != "local":
+                raise ValueError("Local deployment requires ACADMESS_STORAGE_BACKEND=local.")
+            if self.vision_provider != "noop":
+                raise ValueError("Local deployment requires ACADMESS_VISION_PROVIDER=noop.")
+            if self.dev_owner_mode or self.stdio_owner_mode:
+                raise ValueError("Local Edition does not allow development owner bypass modes.")
+            if not _is_strong_deployment_secret(self.session_secret):
+                raise ValueError(
+                    "Local deployment requires a generated ACADMESS_SESSION_SECRET "
+                    "of at least 32 characters."
+                )
+            database = urlsplit(self.database_url)
+            if (
+                database.scheme not in {"postgresql", "postgresql+psycopg"}
+                or database.hostname not in {"postgres", "localhost", "127.0.0.1", "::1"}
+                or not _is_strong_deployment_secret(database.password, min_length=32)
+            ):
+                raise ValueError(
+                    "Local deployment requires a local PostgreSQL URL with a generated "
+                    "database password."
                 )
         if (
             self.storage_backend == "azure_blob"

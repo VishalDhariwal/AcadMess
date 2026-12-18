@@ -15,6 +15,10 @@ build/
 
 # Local runtime data & stored course assets
 data/
+local-data/
+.env.local
+.env.tunnel
+backups/
 
 # macOS
 .DS_Store

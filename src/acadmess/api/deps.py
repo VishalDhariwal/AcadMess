@@ -20,6 +20,7 @@ from acadmess.db.session import session_scope
 from acadmess.ingestion.factory import build_ingestion_service
 from acadmess.ingestion.pipeline import IngestionService
 from acadmess.ingestion.worker import IngestionWorker
+from acadmess.local_mode import ensure_local_owner
 from acadmess.providers.embeddings import EmbeddingProvider, build_embedding_provider
 from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.factory import build_retrieval_service
@@ -213,6 +214,35 @@ def _select_active_membership(
 def resolve_portal_context(request: Request, container: ApiContainer) -> PortalContext:
     """Resolve authenticated user, active workspace, role, and allowed subjects."""
     cfg = container.settings
+
+    if cfg.deployment_mode == "local":
+        user_id, workspace_id = ensure_local_owner(container)
+        with container.session_provider() as session:
+            user = session.scalar(select(User).where(User.id == user_id))
+            workspace = session.scalar(select(Workspace).where(Workspace.id == workspace_id))
+            membership = session.scalar(
+                select(WorkspaceMembership).where(
+                    WorkspaceMembership.workspace_id == workspace_id,
+                    WorkspaceMembership.user_id == user_id,
+                )
+            )
+            if user is None or workspace is None or membership is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="The local library could not be initialized.",
+                )
+            allowed_subjects = AccessPolicy._resolve_membership_subjects(
+                session, user, workspace, membership
+            )
+            return PortalContext(
+                container=container,
+                user=user,
+                memberships=[(workspace, membership)],
+                active_workspace=workspace,
+                active_membership=membership,
+                role=membership.role,
+                allowed_subject_ids=allowed_subjects,
+            )
 
     # Static Bearer token is an explicit, deployment-configured admin credential.
     auth_header = request.headers.get("authorization", "")

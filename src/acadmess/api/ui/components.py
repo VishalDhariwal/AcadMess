@@ -49,6 +49,23 @@ def render_sidebar(
     is_university_ws = active_ws is not None and active_ws.kind == "university"
     is_uni_admin = (active_ws is None) or (is_university_ws and ctx.role == "admin")
 
+    if ctx.container.settings.deployment_mode == "local":
+        primary_nav = "".join(
+            [
+                _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
+                _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
+                _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
+                _nav_link("/ui/connect", icon_link(), "Integrations", "connect", active_nav),
+            ]
+        )
+        return f"""
+<aside class="sidebar" id="app-sidebar">
+  <div><a class="brand-row" href="/app"><span class="brand-mark">{icon_brand_logo(26)}</span><span>Acadmess</span></a>
+    <div class="nav-section-lbl">Personal Workspace</div>
+    <nav class="nav-list" aria-label="Local Navigation">{primary_nav}</nav>
+  </div>
+</aside>"""
+
     primary_nav = "".join(
         [
             _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
@@ -140,6 +157,14 @@ def render_sidebar(
 
 
 def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
+    if ctx.container.settings.deployment_mode == "local":
+        return f"""
+<header class="topbar"><div class="topbar-left">
+  <button type="button" class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open menu">{icon_menu()}</button>
+  <div class="search-shell"><span class="search-ico">{icon_search(15)}</span>
+    <input id="global-search-input" type="search" value="{esc(search_query)}" placeholder="Search subjects, materials..." autocomplete="off" />
+  </div></div><div class="topbar-right"><a class="btn btn-primary" href="/ui/connect">Integrations</a></div></header>"""
+
     display_name = "Admin"
     email = ""
     if ctx.user is not None:

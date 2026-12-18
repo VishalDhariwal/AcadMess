@@ -3,7 +3,9 @@
 # HTML and JavaScript templates are intentionally kept as readable markup.
 # ruff: noqa: E501
 
-from fastapi import APIRouter, HTTPException, Query, status
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 
@@ -34,8 +36,31 @@ from acadmess.api.ui.icons import (
 )
 from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import OAuthClient, OAuthToken
+from acadmess.local_mode import issue_local_mcp_pairing_code
 
 router = APIRouter(tags=["portal-ui"])
+
+_GUIDE_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+_ALLOWED_GUIDE_IMAGES = frozenset({
+    "guide-chatgpt-add-mcp.webp",
+    "guide-chatgpt-continue.webp",
+    "guide-acadmess-authorize.webp",
+})
+
+
+@router.get("/ui/assets/guide/{filename}")
+def portal_guide_asset(filename: str) -> Response:
+    """Serve static ChatGPT setup guide screenshots from an explicit allowlist."""
+    if filename not in _ALLOWED_GUIDE_IMAGES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Guide asset not found.")
+    asset_path = _GUIDE_ASSETS_DIR / filename
+    if not asset_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Guide asset not found.")
+    return Response(
+        content=asset_path.read_bytes(),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 def _render_page(
@@ -587,9 +612,180 @@ def portal_materials_page(ctx: PortalUiDep, q: str = Query(default="")) -> HTMLR
 
 
 @router.get("/ui/connect", response_class=HTMLResponse)
-def portal_connect_page(ctx: PortalUiDep) -> HTMLResponse:
+def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
     snap = load_portal_snapshot(ctx)
     mcp_url = f"{ctx.container.settings.public_base_url.rstrip('/')}/mcp/"
+    if ctx.container.settings.deployment_mode == "local":
+        pairing_code = issue_local_mcp_pairing_code(
+            request.app, ctx.user.id, ctx.active_workspace.id
+        )
+        active_tokens: list[OAuthToken] = []
+        clients: list[OAuthClient] = []
+        with ctx.container.session_provider() as session:
+            active_tokens = list(
+                session.scalars(
+                    select(OAuthToken).where(
+                        OAuthToken.user_id == ctx.user.id,
+                        OAuthToken.revoked.is_(False),
+                    )
+                ).all()
+            )
+            client_ids = {token.client_id for token in active_tokens}
+            if client_ids:
+                clients = list(
+                    session.scalars(
+                        select(OAuthClient).where(OAuthClient.client_id.in_(client_ids))
+                    ).all()
+                )
+        client_names = {
+            client.client_id: str(
+                (client.client_info_json or {}).get("client_name") or "MCP client"
+            )
+            for client in clients
+        }
+        connections = "".join(
+            f'<div class="connect-authorization-row"><strong>{esc(client_names.get(token.client_id, "MCP client"))}</strong>'
+            f'<span class="connect-status connect-status-active">Authorized</span>'
+            f'<button type="button" class="btn btn-outline btn-sm connect-revoke" data-client-id="{esc(token.client_id)}">Disconnect</button></div>'
+            for token in active_tokens
+        ) or '<div class="connect-status connect-status-idle">No external MCP clients authorized</div>'
+        tunnel_instructions = (
+            f"Your HTTPS endpoint is <code>{esc(mcp_url)}</code>."
+            if mcp_url.startswith("https://")
+            else "ChatGPT Cloud cannot access localhost. Start the optional HTTPS MCP tunnel with <code>./start.sh tunnel-start</code> (Windows: <code>./start.ps1 tunnel-start</code>) and copy its temporary endpoint."
+        )
+        body_html = f"""
+<section class="connect-page" aria-labelledby="connect-page-title">
+ <header class="connect-page-header"><div><div class="connect-eyebrow">Local integrations</div><h1 id="connect-page-title" class="hero-title">Connect an AI assistant</h1>
+ <p class="hero-sub">Your local application needs no Acadmess login. An external assistant still needs its own account and a one-time approval from this local page.</p></div></header>
+ <div class="connect-tabs" role="tablist" aria-label="Integrations sections">
+  <button type="button" class="connect-tab is-active" role="tab" aria-selected="true" data-connect-tab="connection">Connection</button>
+  <button type="button" class="connect-tab" role="tab" aria-selected="false" data-connect-tab="guide">ChatGPT Setup Guide</button>
+ </div>
+ <div class="connect-tab-panel" data-connect-panel="connection">
+  <section class="card connect-url-card"><h2>Local MCP endpoint</h2><div class="connect-url-control"><code id="local-mcp-url">{esc(mcp_url)}</code><button type="button" class="btn btn-primary local-copy-button" data-copy-target="local-mcp-url" data-copy-status="local-url-copy-status" data-copy-label="Copy URL" aria-label="Copy MCP endpoint URL">Copy URL</button><span id="local-url-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span></div><p>{tunnel_instructions}</p>
+  <ol><li>Add the HTTPS endpoint as a custom MCP connector in ChatGPT or another remote client.</li><li>When the client opens Acadmess authorization, enter this one-time approval code:</li></ol>
+  <div class="local-pair-code"><div class="local-pair-code-main"><span class="local-pair-code-label">One-time approval code</span><code id="local-pairing-code">{esc(pairing_code)}</code><span class="local-pair-code-expiry">Expires in 10 minutes · one use</span></div><div class="local-pair-code-actions"><button type="button" class="btn btn-outline local-copy-button" data-copy-target="local-pairing-code" data-copy-status="local-code-copy-status" data-copy-label="Copy code" aria-label="Copy one-time approval code">Copy code</button><span id="local-code-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span></div></div>
+  <p>ChatGPT requires your own access and any applicable workspace permissions. This code grants the displayed personal workspace to the client requesting access.</p></section>
+  <section class="card"><h2>Connection status</h2><div class="connect-auth-list">{connections}</div>
+  <p class="muted">Only clients that completed OAuth appear as authorized here. Use Disconnect to revoke their tokens.</p></section>
+  <section class="card connect-troubleshooting"><h2>Privacy</h2><p>Files and embeddings stay on this computer. When you ask an external LLM a question, Acadmess sends the retrieved passages and your query to that provider for its response. Never share the temporary tunnel URL or approval code.</p></section>
+ </div>
+ <div class="connect-tab-panel" data-connect-panel="guide" hidden>
+  <section class="card connect-guide-card">
+   <h2>How to connect AcadMess to ChatGPT</h2>
+   <p class="connect-guide-intro">Follow these steps once in ChatGPT. Copy your HTTPS URL and one-time approval code from the <strong>Connection</strong> tab.</p>
+   <div class="connect-guide-steps">
+    <div class="connect-guide-step">
+     <span class="connect-guide-num">1</span>
+     <div>
+      <h3>Open Plugins and click Add custom MCP server</h3>
+      <p>In ChatGPT, open <strong>Plugins</strong> (or <strong>Settings &rarr; Connectors</strong>), click the <strong>+</strong> button, and choose <strong>Add custom MCP server</strong>.</p>
+     </div>
+    </div>
+    <div class="connect-guide-step">
+     <span class="connect-guide-num">2</span>
+     <div>
+      <h3>Enter your AcadMess server details</h3>
+      <ul>
+       <li><strong>Name:</strong> <code>AcadMess</code></li>
+       <li><strong>Connection:</strong> Keep <strong>Server URL</strong> selected and paste your HTTPS URL ending with <code>/mcp/</code> (<code>{esc(mcp_url)}</code>)</li>
+       <li><strong>Authentication:</strong> Keep <code>OAuth</code> selected</li>
+       <li>Check <strong>I understand and want to continue</strong>, then click <strong>Create as a plugin</strong>.</li>
+      </ul>
+      <img class="connect-guide-shot" src="/ui/assets/guide/guide-chatgpt-add-mcp.webp" alt="ChatGPT Add custom MCP server form filled with AcadMess and Server URL" loading="lazy" />
+     </div>
+    </div>
+    <div class="connect-guide-step">
+     <span class="connect-guide-num">3</span>
+     <div>
+      <h3>Continue to AcadMess authorization</h3>
+      <p>When ChatGPT prompts to connect to your plugin, click <strong>Continue</strong> to open the AcadMess authorization page.</p>
+      <img class="connect-guide-shot" src="/ui/assets/guide/guide-chatgpt-continue.webp" alt="ChatGPT Continue prompt to open AcadMess authorization" loading="lazy" />
+     </div>
+    </div>
+    <div class="connect-guide-step">
+     <span class="connect-guide-num">4</span>
+     <div>
+      <h3>Enter your one-time approval code</h3>
+      <p>Paste the <strong>One-time approval code</strong> from the <strong>Connection</strong> tab (expires in 10 minutes) and click <strong>Authorize local workspace</strong>. ChatGPT will redirect back and appear as <strong>Authorized</strong> under Connection status.</p>
+      <img class="connect-guide-shot" src="/ui/assets/guide/guide-acadmess-authorize.webp" alt="AcadMess Authorize your local library form with one-time approval code input" loading="lazy" />
+     </div>
+    </div>
+   </div>
+  </section>
+ </div>
+</section>"""
+        connect_js = """
+async function copyLocalIntegrationText(button) {
+  const target = document.getElementById(button.dataset.copyTarget);
+  const status = document.getElementById(button.dataset.copyStatus);
+  if (!target) return;
+  const value = target.textContent.trim();
+  const label = button.dataset.copyLabel || 'Copy';
+  const announce = (message, copied, failed = false) => {
+    button.textContent = copied ? 'Copied!' : label;
+    button.classList.toggle('is-copied', copied);
+    button.classList.toggle('copy-failed', failed);
+    if (status) {
+      status.textContent = message;
+      status.classList.toggle('is-error', failed);
+    }
+  };
+  try {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(value);
+    } catch (clipboardError) {
+      const field = document.createElement('textarea');
+      field.value = value;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) throw clipboardError;
+    }
+    announce('Copied to clipboard.', true);
+  } catch (error) {
+    announce('Copy failed. Select the text and copy it manually.', false, true);
+    return;
+  }
+  window.setTimeout(() => announce('', false), 2200);
+}
+document.querySelectorAll('.connect-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.connectTab;
+    document.querySelectorAll('.connect-tab').forEach((btn) => {
+      const active = btn.dataset.connectTab === target;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('.connect-tab-panel').forEach((panel) => {
+      panel.hidden = panel.dataset.connectPanel !== target;
+    });
+  });
+});
+document.querySelectorAll('.local-copy-button').forEach((button) => {
+  button.addEventListener('click', () => copyLocalIntegrationText(button));
+});
+document.querySelectorAll('.connect-revoke').forEach((button) => button.addEventListener('click', async () => {
+  if (!window.confirm('Disconnect this assistant from Acadmess?')) return;
+  const response = await fetch('/api/oauth/connections/' + encodeURIComponent(button.dataset.clientId) + '/revoke', {method: 'POST'});
+  if (response.ok) location.reload(); else alert('Could not revoke this connection.');
+}));
+"""
+        return _render_page(
+            ctx,
+            snap,
+            title="Local integrations",
+            active_nav="connect",
+            body_html=body_html,
+            extra_script=connect_js,
+        )
+
     active_tokens = []
     oauth_clients: list[OAuthClient] = []
     if ctx.user is not None:

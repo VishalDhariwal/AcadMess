@@ -1,64 +1,134 @@
-# Acadmess — Personal Academic Knowledge Engine
+<div align="center">
+  <img src="docs/assets/acadmess-logo-readme.png" alt="AcadMess Logo" width="96" />
+  <h1>AcadMess</h1>
+  <p><strong>Your study materials. Every AI. One academic knowledge base.</strong></p>
+  <p>
+    A local-first, course-aware, multimodal academic knowledge engine exposed via
+    <strong>MCP (Model Context Protocol)</strong> and <strong>FastAPI</strong> — so ChatGPT and Claude
+    tutor you from your own lecture slides, PDFs, and notes instead of generic answers.
+  </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Python 3.11–3.13](https://img.shields.io/badge/python-3.11--3.13-blue)
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <img src="https://img.shields.io/badge/python-3.11--3.13-blue" alt="Python 3.11–3.13" />
+    <a href="https://hub.docker.com/r/vi5ha1/acadmess"><img src="https://img.shields.io/badge/Docker%20Hub-vi5ha1%2Facadmess-2496ED?logo=docker&logoColor=white" alt="Docker Hub" /></a>
+    <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20STDIO-7c3aed" alt="MCP Compatible" />
+  </p>
 
-A local-first, course-aware, multimodal academic knowledge base exposed via **MCP** (Model Context Protocol) and **FastAPI** so AI assistants like **Claude Desktop** and **ChatGPT** can tutor you using your own university slides, PDFs, and Word documents—instead of generic, off-syllabus answers.
+  <p>
+    <a href="#quick-start-local-edition">Quick Start</a> •
+    <a href="#why-acadmess">Why AcadMess</a> •
+    <a href="#key-features">Features</a> •
+    <a href="#architecture">Architecture</a> •
+    <a href="#future-working-scope-developer--hosted-setup">Future Scope</a> •
+    <a href="#contributing">Contributing</a>
+  </p>
+</div>
+
+<p align="center">
+  <img src="docs/assets/acadmess-local-preview.jpg" alt="AcadMess Local Edition" width="760" />
+</p>
 
 ---
 
-## Why Acadmess?
+## Why AcadMess?
 
-General-purpose LLMs know a subject broadly, but they don't know *your* professor's syllabus order, definitions, notation, diagrams, or worked examples. Uploading dozens of files into every chat wastes context and breaks across conversations.
+General-purpose LLMs know a subject broadly, but they don't know *your* professor's syllabus order, definitions, notation, diagrams, or worked examples. Uploading dozens of decks into every new chat wastes context and breaks across conversations.
 
-Acadmess keeps your course materials in one persistent, structured knowledge engine and lets any compatible AI assistant retrieve **only the relevant slides, tables, speaker notes, and slide images** on demand.
+**AcadMess does not build another chatbot.** Instead, it gives your existing AI assistants (**ChatGPT**, **Claude Desktop**, or any MCP client) a structured, private academic retrieval layer:
+1. **Upload once**: Add your subjects and upload `.pdf`, `.pptx`, or `.docx` lecture materials.
+2. **Connect your AI**: Link your workspace to ChatGPT (via HTTPS MCP + OAuth 2.1) or Claude Desktop (via local STDIO).
+3. **Study on-syllabus**: Ask questions naturally — AcadMess retrieves only the relevant slides, tables, speaker notes, and slide images with exact source citations.
+
+---
+
+## Quick Start (Local Edition)
+
+Run the full AcadMess stack on your laptop **without installing Python, PostgreSQL, `uv`, or document-processing libraries**. Pre-built multi-arch Docker Hub images (`linux/arm64` for Apple Silicon & `linux/amd64` for Windows/Intel) are pulled automatically, with **unlimited local storage and documents**.
+
+### Prerequisites
+- [**Docker Desktop**](https://www.docker.com/products/docker-desktop/) (macOS / Windows) or **Docker Engine + Docker Compose v2** (Linux) — running before you start.
+- *(Optional)* A free [**ngrok**](https://ngrok.com) account if you want a permanent ChatGPT MCP URL across restarts.
+
+### 1. Get the launcher bundle
+- **No `git` needed**: Download and unzip **`acadmess-local.zip`** from [**GitHub Releases**](https://github.com/VishalDhariwal/AcadMess/releases).
+- **Or clone the repository**:
+  ```bash
+  git clone https://github.com/VishalDhariwal/AcadMess.git
+  cd AcadMess
+  ```
+
+### 2. Start AcadMess
+- **macOS / Linux**:
+  ```bash
+  ./start.sh up
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  ./start.ps1 up
+  ```
+Open **`http://localhost:8000`** and click **Get started** — Local Edition initializes your private workspace automatically with no account or login needed.
+
+### 3. Connect ChatGPT or Claude
+- **ChatGPT (HTTPS MCP)**: `./start.sh up` starts the MCP allowlist gateway and HTTPS tunnel automatically. Open **Integrations** (`http://localhost:8000/ui/connect`), paste the `https://.../mcp/` URL into ChatGPT's custom MCP connector, and enter the one-time approval code shown on screen.
+  - **Want a permanent URL that never changes across restarts?** Run `./start.sh ngrok-setup` once and paste your free [ngrok authtoken](https://dashboard.ngrok.com/get-started/your-authtoken). Every future `./start.sh up` will reuse your permanent `.ngrok-free.dev/mcp/` URL. Without ngrok, it falls back automatically to a temporary Cloudflare Quick Tunnel.
+- **Claude Desktop (Local STDIO, no tunnel needed)**:
+  ```bash
+  ./start.sh claude-config local-owner@acadmess.invalid
+  ```
+  Copy the printed `mcpServers` block into Claude Desktop's config file and restart Claude Desktop.
+
+See [docs/LOCAL_EDITION.md](docs/LOCAL_EDITION.md) for backup, update (`./start.sh update`), reset, and privacy details.
 
 ---
 
 ## Key Features
 
-- **Course-Aware Hierarchy**: Organizes materials by `Subject` → ordered `CourseUnit` → `Document` → `Page/Slide`, supporting *"teach me from the beginning"* workflows.
-- **Multimodal Preservation (`.pptx`, `.pdf`, `.docx`)**:
-  - **PPTX**: Native `python-pptx` extraction (reading-order text, native tables, embedded images, **speaker notes**, Office math flags) + headless Docker LibreOffice slide rendering.
-  - **PDF**: `Docling` layout, reading-order, and `TableFormer` table extraction + `PyMuPDF` full-page rendering and figure/equation cropping.
+- **Course-Aware Hierarchy**: Organizes materials by `Subject` → ordered `CourseUnit` → `Document` → `Page/Slide` with draft/publish versioning.
+- **Multimodal Parsing (`.pptx`, `.pdf`, `.docx`)**:
+  - **PPTX**: `python-pptx` reading-order text, native tables, embedded images, **speaker notes**, and headless LibreOffice slide rendering.
+  - **PDF**: `Docling` layout/reading-order + `TableFormer` table extraction + `PyMuPDF` full-page rendering and figure/equation cropping.
   - **DOCX**: LibreOffice → PDF rendering with `python-docx` fallback.
-- **Hybrid Retrieval & Trust Pipeline**:
+- **Hybrid Search & Cross-Encoder Reranking**:
   - `pgvector` dense cosine search (`BAAI/bge-base-en-v1.5`, 768-dim) + PostgreSQL `tsvector` full-text + `pg_trgm` trigram search.
-  - Reciprocal Rank Fusion (RRF) + cross-encoder reranking (`BAAI/bge-reranker-base`).
-  - **Subject ambiguity detection** (asks to clarify when unscoped queries span multiple courses) and **evidence confidence gating** (flags weak/out-of-syllabus coverage).
+  - Reciprocal Rank Fusion (RRF) + `BAAI/bge-reranker-base` reranking.
+  - **Ambiguity detection** and **evidence confidence gating** to flag out-of-syllabus queries.
 - **Read-Only MCP Server (STDIO + Streamable HTTP)**:
-  - `list_subjects`, `get_course_outline`, `search_course_materials`, `search_visual_assets`, `get_slide_content` (up to 8-page ranges), `get_slide_image` (returns rendered slide/asset `PNG`), and `get_related_slides`.
-- **FastAPI Management API & Side-by-Side Slide Inspector UI**:
-  - Upload files, manage courses/units, view rendered slide images side-by-side with extracted Markdown/speaker notes/tables, and edit visual asset descriptions.
-- **Optional Vision LLM Enrichment**:
-  - Inactive by default (`ACADMESS_VISION_PROVIDER=noop`); pluggable `GeminiVisionProvider` ready when you want automated diagram & LaTeX descriptions.
+  - Exposes `list_subjects`, `get_course_outline`, `search_course_materials`, `search_visual_assets`, `get_slide_content`, `get_slide_image`, and `get_related_slides`.
+- **Slide Inspector UI**: Side-by-side rendered slide previews, extracted Markdown, speaker notes, tables, and visual asset editing.
+- **Multi-Tenant Workspaces (Hosted / Org Mode)**: Personal workspaces, Study Groups with 24-hour rotating invite codes, and University workspaces with Admin/Teacher/Student semester & elective isolation over OAuth 2.1 + PKCE + DCR.
+- **Optional Vision Enrichment**: Disabled by default (`ACADMESS_VISION_PROVIDER=noop`); pluggable `GeminiVisionProvider` ready when enabled.
 
 ---
 
 ## Architecture
 
 ```text
-AI Assistants (Claude Desktop STDIO / ChatGPT Streamable HTTP)
-                        │
-                        ▼
-             FastMCP Server (/mcp)
-                        │
-     ┌──────────────────┴──────────────────┐
-     ▼                                     ▼
+AI Assistants (Claude Desktop STDIO / ChatGPT Streamable HTTP + OAuth 2.1)
+                                │
+                                ▼
+                     FastMCP Server (/mcp/)
+                                │
+             ┌──────────────────┴──────────────────┐
+             ▼                                     ▼
 Core Retrieval & Context Engine      FastAPI Management API & Slide Inspector UI
-(pgvector + FTS + pg_trgm + RRF)     (Upload, Reprocess, Inspect, Edit Assets)
-     │                                     │
-     └──────────────────┬──────────────────┘
-                        ▼
-   PostgreSQL 16 (pgvector + pg_trgm)  +  Local Storage (./data/storage)
-                        ▲
-                        │
-   Async Multimodal Ingestion (Docling, PyMuPDF, python-pptx, Docker LibreOffice)
+(pgvector + FTS + pg_trgm + RRF)     (Upload, Versioning, Inspect, Edit Assets)
+             │                                     │
+             └──────────────────┬──────────────────┘
+                                ▼
+       PostgreSQL 16 (pgvector + pg_trgm)  +  Storage (Local / Azure Blob)
+                                ▲
+                                │
+  Async Multimodal Ingestion (Docling, PyMuPDF, python-pptx, Docker LibreOffice)
 ```
 
 ---
 
-## Quickstart (Local-First)
+## Future Working Scope: Developer & Hosted Setup
+
+> **Status: Planned / Future Working Scope.** The current ready-to-use release is **AcadMess Local Edition** above. Cloud hosting, university multi-tenant rollouts, and production contributor workflows below are part of future working scope.
+
+For local source development (native Apple Silicon **MPS** speed) or future hosted multi-tenant deployments, use `uv` and [`bootstrap.sh`](bootstrap.sh).
 
 ### 1. Prerequisites
 - Python **3.11–3.13** and [`uv`](https://docs.astral.sh/uv/)
@@ -66,112 +136,27 @@ Core Retrieval & Context Engine      FastAPI Management API & Slide Inspector UI
 
 ### 2. Clone & Configure
 ```bash
-git clone https://github.com/<your-username>/Acadmess.git
-cd Acadmess
+git clone https://github.com/VishalDhariwal/AcadMess.git
+cd AcadMess
 cp .env.example .env
 uv sync --extra dev
 ```
-`bootstrap.sh` generates a random local PostgreSQL password in the ignored `.env` file. Its development Compose overlay publishes PostgreSQL only on `127.0.0.1:5433`; the production Compose file does not publish a database port.
 
-### 3. Start the Stack (One Command via `bootstrap.sh`)
-Make sure `ngrok config add-authtoken <TOKEN>` has been run once (or set `NGROK_AUTHTOKEN` in `.env`), then run:
+### 3. Run with `bootstrap.sh`
 ```bash
-./bootstrap.sh up
-```
-What `./bootstrap.sh` handles automatically:
-- Starts `postgres` (`pgvector` + `pg_trgm`) and `libreoffice` in Docker, plus `ngrok` in Docker (`--profile tunnel`).
-- Reads the live `https://...` tunnel URL, writes `ACADMESS_PUBLIC_BASE_URL` into `.env`, applies Alembic migrations, starts `acadmess` natively on macOS **MPS GPU** (default, fastest on Apple Silicon), and runs `verify_oauth_live.py` when `ACADMESS_ORG_MODE=true`.
-- When using `--docker`, starts the public API and a separate non-root ingestion worker. Uploaded files are queued in PostgreSQL and processed by that worker.
-
-Useful `./bootstrap.sh` commands:
-```bash
-./bootstrap.sh up --no-tunnel       # Localhost only (no ngrok container)
-./bootstrap.sh up --docker --build  # Run Acadmess API inside Docker too (CPU/Linux deployment)
-./bootstrap.sh status               # Check containers, local PID, and live MCP URL
-./bootstrap.sh logs [app|postgres|libreoffice|ngrok]
-./bootstrap.sh verify               # Run live OAuth 2.1 + DCR smoke check
-./bootstrap.sh restart              # Stop and restart everything
-./bootstrap.sh down                 # Stop local server and all Docker containers
+./bootstrap.sh up                  # Postgres + LibreOffice + ngrok in Docker; native FastAPI/MPS on host
+./bootstrap.sh up --no-tunnel      # Localhost only (no ngrok container)
+./bootstrap.sh up --docker-app     # Run API & worker inside Docker
+./bootstrap.sh status              # Check containers, local PID, and live MCP URL
+./bootstrap.sh verify              # Run live OAuth 2.1 + DCR smoke check
+./bootstrap.sh down                # Stop local server and all Docker containers
 ```
 
-### Production and externally hosted PostgreSQL
-
-Production deployments must set `ACADMESS_ENV_MODE=production`, a random 32+ character `ACADMESS_SESSION_SECRET`, an HTTPS `ACADMESS_PUBLIC_BASE_URL`, `ACADMESS_ALLOW_SELF_SCOPE=false`, and `ACADMESS_INGESTION_MODE=external`. Startup rejects weak or placeholder session/database credentials and development owner modes. Use the production `docker-compose.yml` directly; it has no published PostgreSQL port. For its bundled database, enable both `database` and `app` profiles. Prepare the persistent `data` directory as writable by UID/GID `10001:10001`, which the API and worker use.
-
-For a no-login local owner console, explicitly set `ACADMESS_DEV_OWNER_MODE=true` in `.env` and start without a tunnel (`./bootstrap.sh up --no-tunnel`). The setting is limited to loopback URLs, rejected in production, and bootstrap refuses to launch a public tunnel while it is enabled.
-
-For Supabase or another hosted PostgreSQL service, put the connection URL in the deployment secret `ACADMESS_EXTERNAL_DATABASE_URL` when running the Compose app/worker profile (or `ACADMESS_DATABASE_URL` for a native process). Use the provider's TLS-enabled connection URL, URL-encode special characters in the password, and keep the URL out of source control and shell history. PostgreSQL is in the optional `database` Compose profile, so do not enable that profile when using the hosted service.
-
-### 4. Ingest Study Materials (`.pdf`, `.pptx`, `.docx`)
-**Via CLI:**
-```bash
-uv run acadmess subject create --code CS401 --name "Natural Language Processing" --term "Fall 2026"
-uv run acadmess unit create --subject CS401 --order 1 --title "Tokenization & Language Models"
-uv run acadmess ingest file path/to/lecture01.pptx --subject CS401 --unit 1 --doc-order 1
-```
-
-**Or via Web Dashboard & Slide Inspector UI:**
-```bash
-uv run acadmess api serve --host 127.0.0.1 --port 8080
-```
-Open `http://127.0.0.1:8080` to create courses, upload files, and inspect rendered slides side-by-side with extracted text, tables, and speaker notes.
-
-### 5. Connect an AI Assistant
-
-#### Claude Desktop (Local STDIO)
-```bash
-uv run acadmess mcp claude-config
-```
-Paste the printed JSON into `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) and restart Claude Desktop.
-
-#### ChatGPT Web (Streamable HTTP via Tunnel)
-1. Start the server: `uv run acadmess api serve --host 127.0.0.1 --port 8080`
-2. Expose it over HTTPS (e.g. Cloudflare Tunnel):
-   ```bash
-   cloudflared tunnel --url http://127.0.0.1:8080 --http-host-header localhost:8080 --protocol http2
-   ```
-   *(If `trycloudflare.com` quick tunnels fail or fail DNS lookup, retry once or use a named tunnel / `ngrok http 8080`.)*
-3. Add the generated `https://<tunnel-url>/mcp/` in ChatGPT's custom MCP connector settings. *(Use `ACADMESS_API_BEARER_TOKEN` in `.env` for single-user Bearer auth, or enable Organization OAuth mode below.)*
-
-### 6. Organization Mode (University Multi-Tenant OAuth 2.1 + Semester Isolation)
-
-When sharing one Acadmess instance across a university or cohort, Organization Mode enforces strict current-semester and elective isolation per student using OAuth 2.1 + PKCE + Dynamic Client Registration (DCR):
-
-1. **Create an Admin & Configure `.env`**:
-   ```bash
-   uv run acadmess admin create --email admin@uni.edu --name "Admin" --university "MyUniversity"
-   ```
-   Set in `.env`:
-   ```dotenv
-   ACADMESS_ENV_MODE=dev                  # switch to "production" with a >=32-char ACADMESS_SESSION_SECRET later
-   ACADMESS_ORG_MODE=true
-   ACADMESS_ALLOW_SELF_SCOPE=true         # testing mode: students select (University, Program, Semester, Electives) on /oauth/login
-   ACADMESS_STDIO_OWNER_MODE=true         # optional: allow local owner Claude Desktop STDIO access in dev
-   ACADMESS_PUBLIC_BASE_URL=https://<your-tunnel-url>.trycloudflare.com
-   ```
-2. **Plan Semester Curriculum, Workspaces & Publish Courses**:
-   - Sign up or sign in at `http://127.0.0.1:8080/login` (`/signup` creates a private 100 MB Personal Workspace automatically; entering a student invite code also enrolls you in that University semester).
-   - University Admins manage teachers, student invite codes, and semester offerings (`uv run acadmess curriculum assign --university ... --program ... --semester 5 --subject ... [--elective]`), while approved Teachers manage & publish their assigned subjects.
-3. **Connect ChatGPT / Claude via OAuth + Tunnel**:
-   - Start Acadmess with either ngrok or a fixed Cloudflare Named Tunnel:
-     ```bash
-     ./bootstrap.sh up --tunnel ngrok
-     # Or with a persistent custom domain (requires CLOUDFLARE_TUNNEL_TOKEN + ACADMESS_PUBLIC_BASE_URL in .env):
-     ./bootstrap.sh up --tunnel cloudflare-named
-     ```
-   - In ChatGPT **Add custom MCP server**, set URL to `https://<tunnel-or-domain>/mcp/`, Authentication to **OAuth**, expand **Advanced OAuth settings**, and click **Retry discovery** so ChatGPT auto-discovers `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, and `/register`.
-   - Complete sign-in/consent at `/oauth/login`, select which workspace(s) (Personal and/or University) to expose, and start studying. Each student's MCP session only sees published materials for their enrolled current-semester core and selected elective courses.
-4. **Local STDIO for Personal Use vs Scoped Student**:
-   - Owner access (when `ACADMESS_ENV_MODE=dev` and `ACADMESS_STDIO_OWNER_MODE=true`): `uv run acadmess mcp serve --transport stdio`
-   - Scoped student access: `uv run acadmess mcp serve --transport stdio --user-email student@uni.edu`
-5. **Production & Azure Cloud Prep**:
-   - Set `ACADMESS_ENV_MODE=production`, `ACADMESS_ALLOW_SELF_SCOPE=false`, `ACADMESS_STDIO_OWNER_MODE=false`, and a 32+ character `ACADMESS_SESSION_SECRET` (Acadmess fails closed at startup if any insecure dev toggle remains enabled). Enroll verified students via `uv run acadmess user create` and `uv run acadmess user enroll` or admin-issued invite codes.
-   - To store uploads and rendered slide images in Azure Blob Storage instead of local disk, install the Azure SDK (`uv add azure-storage-blob`) and set `ACADMESS_STORAGE_BACKEND=azure_blob`, `ACADMESS_AZURE_STORAGE_CONNECTION_STRING=...`, and `ACADMESS_AZURE_STORAGE_CONTAINER=acadmess`.
-
-### 7. Optional: Enable Gemini Vision Enrichment Later
-Vision enrichment is disabled by default (`ACADMESS_VISION_PROVIDER=noop`). To enable it later:
-1. Set `ACADMESS_VISION_PROVIDER=gemini` and `ACADMESS_GEMINI_API_KEY=...` in `.env`.
-2. Run `uv run acadmess ingest enrich <document_id>` and `uv run acadmess index backfill`.
+### Organization Mode & Production Notes
+- **Organization Mode**: Set `ACADMESS_ORG_MODE=true` to enable University workspaces, Admin/Teacher/Student roles, invite codes, and strict semester/elective isolation over OAuth 2.1 + Dynamic Client Registration (DCR).
+- **Production Security**: Set `ACADMESS_ENV_MODE=production`, a 32+ character `ACADMESS_SESSION_SECRET`, HTTPS `ACADMESS_PUBLIC_BASE_URL`, `ACADMESS_ALLOW_SELF_SCOPE=false`, and `ACADMESS_INGESTION_MODE=external`. Startup fails closed if any dev toggle remains enabled.
+- **External Postgres / Azure Blob**: Supports `ACADMESS_EXTERNAL_DATABASE_URL` (e.g. Supabase) and `ACADMESS_STORAGE_BACKEND=azure_blob`.
+- **Optional Vision Enrichment**: Set `ACADMESS_VISION_PROVIDER=gemini` and `ACADMESS_GEMINI_API_KEY=...`, then run `uv run acadmess ingest enrich <document_id>` and `uv run acadmess index backfill`.
 
 ---
 
@@ -187,7 +172,7 @@ uv run python evals/run_eval.py evals/dataset.example.jsonl
 
 ## Contributing
 
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, architecture notes, and pull request guidelines.
+Contributions, bug reports, and feature ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code style, and pull request guidelines, or open an issue on [GitHub Issues](https://github.com/VishalDhariwal/AcadMess/issues).
 
 ## License
 

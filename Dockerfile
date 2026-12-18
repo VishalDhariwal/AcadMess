@@ -24,7 +24,7 @@ COPY pyproject.toml README.md alembic.ini ./
 COPY src ./src
 COPY alembic ./alembic
 
-RUN uv pip install --no-cache .
+RUN uv pip install --no-cache --torch-backend cpu .
 
 RUN groupadd --system --gid 10001 acadmess \
     && useradd --system --uid 10001 --gid acadmess --home-dir /home/acadmess \

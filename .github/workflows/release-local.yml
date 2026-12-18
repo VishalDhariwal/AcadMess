@@ -1,0 +1,35 @@
+name: Release Local Edition Bundle
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package acadmess-local.zip
+        run: |
+          mkdir -p dist
+          zip -r dist/acadmess-local.zip \
+            start.sh \
+            start.ps1 \
+            docker-compose.yml \
+            docker-compose.local.yml \
+            docker/postgres/init.sql \
+            docker/local/nginx.conf \
+            docker/local/mcp-gateway.conf \
+            docs/LOCAL_EDITION.md
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/acadmess-local.zip
