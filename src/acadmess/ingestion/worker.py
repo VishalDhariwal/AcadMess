@@ -8,7 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.base import StorageBackend
 
 logger = logging.getLogger(__name__)
+_STALE_RUNNING_JOB_AFTER = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ class IngestionWorker:
         """Claim and process one persisted task; safe for multiple PostgreSQL workers."""
         task: QueuedIngestionTask | None = None
         with self.session_provider() as session:
+            self._requeue_stale_running_jobs(session)
             job = session.scalar(
                 select(IngestionJob)
                 .where(IngestionJob.status == "queued")
@@ -183,6 +185,38 @@ class IngestionWorker:
             job.started_at = datetime.now(UTC)
         self._run_task(task)
         return True
+
+    @staticmethod
+    def _requeue_stale_running_jobs(session: Session) -> None:
+        """Requeue old running jobs left behind by a stopped worker process."""
+        cutoff = datetime.now(UTC) - _STALE_RUNNING_JOB_AFTER
+        stale_jobs = session.scalars(
+            select(IngestionJob)
+            .where(
+                IngestionJob.status == "running",
+                IngestionJob.started_at.is_not(None),
+                IngestionJob.started_at < cutoff,
+            )
+            .order_by(IngestionJob.started_at.asc())
+            .with_for_update(skip_locked=True)
+            .limit(100)
+        ).all()
+        for job in stale_jobs:
+            # Keep queued_task and other job metadata; only clear run-specific state.
+            stats = dict(job.stats_json or {})
+            stats.pop("worker_heartbeat_at", None)
+            job.stats_json = stats
+            job.status = "queued"
+            job.stage = "queued"
+            job.started_at = None
+            job.finished_at = None
+            job.error_message = None
+
+            doc = session.get(Document, job.document_id)
+            if doc is not None and doc.ingestion_status == "processing":
+                doc.ingestion_status = "pending"
+
+            logger.warning("Requeued stale ingestion job after worker interruption: %s", job.id)
 
     def run_forever(self, *, poll_interval_seconds: float = 2.0) -> None:
         """Poll PostgreSQL and process queued documents outside the public web process."""

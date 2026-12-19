@@ -324,3 +324,23 @@ def test_upload_enforces_max_size_and_workspace_quota(tmp_path: Path) -> None:
         )
         assert over_docs.status_code == 403
         assert "document limit" in over_docs.text
+
+
+def test_container_caches_ingestion_service_per_embed_flag(monkeypatch) -> None:
+    calls: list[bool] = []
+
+    def fake_build(settings, *, with_embeddings: bool = True):
+        calls.append(with_embeddings)
+        return object()
+
+    monkeypatch.setattr("acadmess.api.deps.build_ingestion_service", fake_build)
+    container = ApiContainer(settings=Settings())
+
+    svc_embed_1 = container.get_ingestion_service(with_embeddings=True)
+    svc_embed_2 = container.get_ingestion_service(with_embeddings=True)
+    svc_no_embed = container.get_ingestion_service(with_embeddings=False)
+
+    assert svc_embed_1 is svc_embed_2
+    assert svc_no_embed is not svc_embed_1
+    assert calls == [True, False]
+

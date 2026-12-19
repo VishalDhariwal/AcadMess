@@ -666,7 +666,7 @@ async function refreshBackgroundJobsBanner() {{
   const dot = document.getElementById('jobs-notif-dot');
   if (!banner) return;
   try {{
-    const res = await fetch('/api/jobs?limit=8');
+    const res = await fetch('/api/jobs?limit=100');
     if (!res.ok) return;
     const jobs = await res.json();
     const active = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
@@ -680,7 +680,8 @@ async function refreshBackgroundJobsBanner() {{
       const avgPct = Math.min(96, Math.round(totalPct / active.length));
       if (titleEl) titleEl.textContent = 'Processing ' + active.length + ' document(s) in background...';
       if (metaEl) {{
-        metaEl.textContent = active.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (about ' + (j.progress_pct || 0) + '%)').join(' · ');
+        const displayJobs = active.slice().sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1));
+        metaEl.textContent = displayJobs.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (about ' + (j.progress_pct || 0) + '%)').join(' · ');
       }}
       if (fillEl) fillEl.style.width = avgPct + '%';
       if (!_bgJobsTimer) {{

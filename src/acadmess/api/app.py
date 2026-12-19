@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse, urlsplit
 
@@ -198,6 +199,11 @@ def create_app(
             if cfg.deployment_mode != "local":
                 return
             if cfg.public_base_url.startswith("https://"):
+                return
+            # When NGROK_AUTHTOKEN is configured in .env.local, start.sh runs
+            # the dedicated ngrok container. Do not start a second in-process
+            # agent with the same account/domain.
+            if os.environ.get("NGROK_AUTHTOKEN", "").strip():
                 return
             saved_token = load_saved_ngrok_token(cfg)
             if not saved_token:

@@ -488,11 +488,26 @@ class IngestionService:
                 render_warning=extracted.metadata_json.get("render_warning"),  # type: ignore[arg-type]
             )
         except Exception as exc:
-            doc.ingestion_status = "failed"
-            job.status = "failed"
-            job.error_message = str(exc)
-            job.finished_at = datetime.now(UTC)
-            session.flush()
+            # A concurrent delete (or another failed flush) may have invalidated this
+            # transaction. Roll back before touching ORM state again, then reload the
+            # rows because the document and its job may have been deleted meanwhile.
+            document_id = doc.id
+            job_id = job.id
+            session.rollback()
+            current_doc = session.get(Document, document_id)
+            current_job = session.get(IngestionJob, job_id)
+            if current_doc is not None:
+                current_doc.ingestion_status = "failed"
+            if current_job is not None:
+                current_job.status = "failed"
+                current_job.error_message = str(exc)
+                current_job.finished_at = datetime.now(UTC)
+            if current_doc is not None or current_job is not None:
+                try:
+                    session.flush()
+                except Exception:
+                    # Preserve the parsing/database error that caused this handler.
+                    session.rollback()
             raise
 
     def _dispatch_parse(
