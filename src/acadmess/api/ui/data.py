@@ -23,7 +23,20 @@ from acadmess.services.workspaces import QuotaUsage
 
 def is_doc_published(doc: Document) -> bool:
     raw = getattr(doc, "is_published", None)
-    return True if raw is None else bool(raw)
+    ingestion_status = getattr(doc, "ingestion_status", "ready")
+    return ingestion_status in {"ready", "completed"} and (True if raw is None else bool(raw))
+
+
+def doc_processing_label(doc: Document) -> str | None:
+    """Return a lifecycle label while ingestion is queued, running, or failed."""
+    status = getattr(doc, "ingestion_status", "ready")
+    if status in {"queued", "pending"}:
+        return "Queued"
+    if status in {"processing", "running"}:
+        return "Processing"
+    if status == "failed":
+        return "Failed"
+    return None
 
 
 def doc_version_num(doc: Document) -> int:

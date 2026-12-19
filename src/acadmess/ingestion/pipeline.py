@@ -2,6 +2,8 @@
 
 import hashlib
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -89,6 +91,7 @@ class IngestionService:
         vision_enricher: VisionEnricher | None = None,
         embedding_indexer: EmbeddingIndexer | None = None,
         course_service: CourseService | None = None,
+        progress_session_provider: Callable[[], AbstractContextManager[Session]] | None = None,
     ) -> None:
         self.storage = storage
         self.pptx_parser = pptx_parser
@@ -98,6 +101,30 @@ class IngestionService:
         self.vision_enricher = vision_enricher or VisionEnricher(self.vision_provider)
         self.embedding_indexer = embedding_indexer
         self.course_service = course_service or CourseService()
+        self.progress_session_provider = progress_session_provider
+
+    def _commit_job_stage(self, session: Session, job: IngestionJob, stage: str) -> None:
+        """Commit a visible job stage independently of the document transaction."""
+        if self.progress_session_provider is None or job in session.new:
+            job.status = "completed" if stage == "done" else "running"
+            job.stage = stage
+            if stage == "done":
+                job.finished_at = datetime.now(UTC)
+            elif job.started_at is None:
+                job.started_at = datetime.now(UTC)
+            session.flush()
+            return
+
+        with self.progress_session_provider() as progress_session:
+            current_job = progress_session.get(IngestionJob, job.id)
+            if current_job is None:
+                return
+            current_job.status = "completed" if stage == "done" else "running"
+            current_job.stage = stage
+            if stage == "done":
+                current_job.finished_at = datetime.now(UTC)
+            elif current_job.started_at is None:
+                current_job.started_at = datetime.now(UTC)
 
     def ingest_file(
         self,
@@ -334,11 +361,7 @@ class IngestionService:
                 started_at=datetime.now(UTC),
             )
             session.add(job)
-        else:
-            job.status = "running"
-            job.stage = "parsing"
-            job.started_at = job.started_at or datetime.now(UTC)
-        session.flush()
+        self._commit_job_stage(session, job, "parsing")
 
         try:
             extracted = self._dispatch_parse(
@@ -456,8 +479,7 @@ class IngestionService:
                     total_chunks += 1
 
             if embed and self.embedding_indexer is not None:
-                job.stage = "embedding"
-                session.flush()
+                self._commit_job_stage(session, job, "embedding")
                 self.embedding_indexer.index_document(session, doc.id, force=True)
 
             doc.ingestion_status = "ready"
@@ -470,6 +492,7 @@ class IngestionService:
                 "tables": total_tables,
                 "assets": total_assets,
             }
+            self._commit_job_stage(session, job, "done")
             session.flush()
 
             return IngestionResult(

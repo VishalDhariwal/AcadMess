@@ -64,7 +64,11 @@ class ApiContainer:
         with self._ingestion_lock:
             cached = self._ingestion_services.get(with_embeddings)
             if cached is None:
-                cached = build_ingestion_service(self.settings, with_embeddings=with_embeddings)
+                cached = build_ingestion_service(
+                    self.settings,
+                    with_embeddings=with_embeddings,
+                    progress_session_provider=self.session_provider,
+                )
                 self._ingestion_services[with_embeddings] = cached
             return cached
 

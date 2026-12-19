@@ -63,6 +63,7 @@ services:
       - "127.0.0.1:${ACADMESS_HOST_PORT:-8000}:8080"
     volumes:
       - ./local-data:/app/data
+      - ./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models
     networks: [backend, egress, mcp_edge]
 
   acadmess-worker:
@@ -99,6 +100,7 @@ services:
       TMPDIR: /tmp
     volumes:
       - ./local-data:/app/data
+      - ./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models
     healthcheck:
       test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
       interval: 30s
@@ -107,7 +109,7 @@ services:
 
   mcp-gateway:
     image: nginx:stable-alpine
-    profiles: [local-gateway, local-tunnel, local-ngrok]
+    profiles: []
     container_name: acadmess-local-mcp-gateway
     restart: unless-stopped
     user: "101:101"

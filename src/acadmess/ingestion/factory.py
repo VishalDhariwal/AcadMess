@@ -1,5 +1,10 @@
 """Factory for assembling the configured IngestionService."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+
+from sqlalchemy.orm import Session
+
 from acadmess.config import Settings, get_settings
 from acadmess.ingestion.docx_parser import DocxParser
 from acadmess.ingestion.pdf_parser import PdfParser
@@ -16,6 +21,7 @@ def build_ingestion_service(
     settings: Settings | None = None,
     *,
     with_embeddings: bool = True,
+    progress_session_provider: Callable[[], AbstractContextManager[Session]] | None = None,
 ) -> IngestionService:
     """Construct an IngestionService wired with configured storage and parsers."""
     cfg = settings or get_settings()
@@ -35,4 +41,5 @@ def build_ingestion_service(
         vision_provider=vision,
         vision_enricher=enricher,
         embedding_indexer=indexer,
+        progress_session_provider=progress_session_provider,
     )

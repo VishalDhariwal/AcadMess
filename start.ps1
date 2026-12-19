@@ -158,36 +158,32 @@ function Start-Tunnel {
   $ngrokToken = Get-LocalEnvValue 'NGROK_AUTHTOKEN'
   Stop-TunnelProviders
   Remove-Item $TunnelEnv -Force -ErrorAction SilentlyContinue
+  Invoke-Compose @('up','-d','mcp-gateway')
   $uiTokenFile = Join-Path $DataDir '.ngrok_token'
-  if (-not $ngrokToken -and (Test-Path $uiTokenFile) -and ((Get-Item $uiTokenFile).Length -gt 0)) {
-    Invoke-Compose @('--profile','local-gateway','up','-d','mcp-gateway')
-    Write-Host 'Using saved in-UI ngrok authtoken; permanent MCP endpoint is active on http://localhost:8000/ui/connect.'
+  if ($ngrokToken -or ((Test-Path $uiTokenFile) -and ((Get-Item $uiTokenFile).Length -gt 0))) {
+    Invoke-Compose @('up','-d','--force-recreate','acadmess')
+    $ready = $false
+    for ($i=0; $i -lt 90; $i++) {
+      $health = docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>$null
+      if ($health -eq 'healthy') { $ready = $true; break }
+      Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { throw 'Acadmess did not become healthy while starting the saved ngrok tunnel.' }
+    Write-Host 'Acadmess started its saved ngrok tunnel; copy the live MCP URL at http://localhost:8000/ui/connect.'
     return
   }
+
+  Invoke-Compose @('--profile','local-tunnel','up','-d','cloudflare-quick')
   $url = $null
-  if ($ngrokToken) {
-    Invoke-Compose @('--profile','local-ngrok','up','-d','mcp-gateway','ngrok-local')
-    for ($i=0; $i -lt 90 -and -not $url; $i++) {
-      $logs = Invoke-Compose @('--profile','local-ngrok','logs','--no-color','--tail=100','ngrok-local') 2>&1 | Out-String
-      if ($logs -match 'url=(https://[A-Za-z0-9.-]+)') { $url = $Matches[1] } else { Start-Sleep -Seconds 2 }
-    }
-    if (-not $url) { Stop-TunnelProviders; throw 'ngrok did not report an HTTPS endpoint. Check docker compose logs ngrok-local.' }
-    Write-UnixFile $TunnelEnv "ACADMESS_PUBLIC_BASE_URL=$url`n"
-    Invoke-TunnelCompose @('up','-d','--force-recreate','acadmess')
-    Write-Host "Permanent MCP endpoint: $url/mcp/"
-    Write-Host 'ngrok is active until you run: .\start.ps1 tunnel-stop'
-  } else {
-    Invoke-Compose @('--profile','local-tunnel','up','-d','mcp-gateway','cloudflare-quick')
-    for ($i=0; $i -lt 60 -and -not $url; $i++) {
-      $logs = Invoke-Compose @('--profile','local-tunnel','logs','cloudflare-quick') 2>&1 | Out-String
-      if ($logs -match 'https://[A-Za-z0-9.-]+\.trycloudflare\.com') { $url = $Matches[0] } else { Start-Sleep -Seconds 2 }
-    }
-    if (-not $url) { Stop-TunnelProviders; throw 'Cloudflare Quick Tunnel did not report a URL. Check docker compose logs cloudflare-quick.' }
-    Write-UnixFile $TunnelEnv "ACADMESS_PUBLIC_BASE_URL=$url`n"
-    Invoke-TunnelCompose @('up','-d','--force-recreate','acadmess')
-    Write-Host "Temporary MCP endpoint: $url/mcp/"
-    Write-Host 'Cloudflare Quick Tunnel is active until you run: .\start.ps1 tunnel-stop'
+  for ($i=0; $i -lt 60 -and -not $url; $i++) {
+    $logs = Invoke-Compose @('--profile','local-tunnel','logs','cloudflare-quick') 2>&1 | Out-String
+    if ($logs -match 'https://[A-Za-z0-9.-]+\.trycloudflare\.com') { $url = $Matches[0] } else { Start-Sleep -Seconds 2 }
   }
+  if (-not $url) { Stop-TunnelProviders; throw 'Cloudflare Quick Tunnel did not report a URL. Check docker compose logs cloudflare-quick.' }
+  Write-UnixFile $TunnelEnv "ACADMESS_PUBLIC_BASE_URL=$url`n"
+  Invoke-TunnelCompose @('up','-d','--force-recreate','acadmess')
+  Write-Host "Temporary MCP endpoint: $url/mcp/"
+  Write-Host 'Cloudflare Quick Tunnel is active until you run: .\start.ps1 tunnel-stop'
   Write-Host 'Only MCP and required OAuth paths pass through the local allowlist proxy.'
 }
 
@@ -198,7 +194,9 @@ if ($Command -ne 'help') {
 switch ($Command) {
   { $_ -in 'start','up' } {
     Ensure-Env
-    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache'),(Join-Path $DataDir 'rapidocr_models') | Out-Null
+    try { Invoke-Compose @('--profile','local-ngrok','stop','ngrok-local') 2>$null | Out-Null } catch {}
+    try { Invoke-Compose @('--profile','local-ngrok','rm','-sf','ngrok-local') 2>$null | Out-Null } catch {}
     Start-LocalServices
     $ready = $false
     for ($i=0; $i -lt 120; $i++) {
@@ -209,8 +207,11 @@ switch ($Command) {
     if (-not $ready) { Invoke-Compose @('ps'); throw 'Web service did not become healthy.' }
     Write-Host 'Downloading/caching BGE embedding weights (may take a while)...'
     Invoke-Compose @('exec','-T','acadmess','acadmess','local','model-warm')
-    Write-Host 'Starting HTTPS MCP tunnel for ChatGPT / remote AI assistants...'
-    Start-Tunnel
+    if ((Get-LocalEnvValue 'NGROK_AUTHTOKEN') -or ((Test-Path (Join-Path $DataDir '.ngrok_token')) -and ((Get-Item (Join-Path $DataDir '.ngrok_token')).Length -gt 0))) {
+      Write-Host 'ngrok is configured; copy the live MCP URL at http://localhost:8000/ui/connect.'
+    } else {
+      Write-Host 'For ChatGPT access, add an ngrok token at http://localhost:8000/ui/connect.'
+    }
     Write-Host 'Acadmess is ready at http://localhost:8000 (no login required)'
     Start-Process 'http://localhost:8000'
     Invoke-Compose @('ps')
@@ -220,7 +221,7 @@ switch ($Command) {
   update { Ensure-Env; Invoke-TunnelCompose @('pull','acadmess','acadmess-worker','libreoffice'); Start-LocalServices; Write-Host 'Updated; migrations run during app startup.' }
   rebuild {
     Ensure-Env
-    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache'),(Join-Path $DataDir 'rapidocr_models') | Out-Null
     Start-LocalServices -Build
     $ready = $false
     for ($i=0; $i -lt 120; $i++) {
@@ -259,10 +260,9 @@ switch ($Command) {
   tunnel-stop {
     Ensure-Env
     Stop-TunnelProviders
-    try { Invoke-Compose @('--profile','local-tunnel','--profile','local-ngrok','stop','mcp-gateway') 2>$null | Out-Null } catch {}
     Remove-Item $TunnelEnv -Force -ErrorAction SilentlyContinue
     Invoke-Compose @('up','-d','--force-recreate','acadmess')
-    Write-Host 'Tunnel stopped; dashboard remains at http://localhost:8000.'
+    Write-Host 'Cloudflare tunnel stopped; a saved ngrok connection reconnects automatically. Dashboard: http://localhost:8000.'
   }
   ngrok-setup {
     Ensure-Env
