@@ -76,13 +76,14 @@ class PdfParser:
     def _get_converter(self) -> Any:
         if self._converter is None:
             from docling.datamodel.base_models import InputFormat
-            from docling.datamodel.pipeline_options import PdfPipelineOptions
+            from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
             from docling.document_converter import DocumentConverter, PdfFormatOption
 
             pipeline_opts = PdfPipelineOptions(
                 do_table_structure=True,
                 do_ocr=True,
                 generate_picture_images=True,
+                ocr_options=RapidOcrOptions(backend="onnxruntime"),
             )
             self._converter = DocumentConverter(
                 format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_opts)}

@@ -184,7 +184,11 @@ start_local() {
   command -v docker >/dev/null 2>&1 || { echo "Install Docker Desktop or Docker Engine first." >&2; exit 1; }
   docker compose version >/dev/null
   ensure_env
-  mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache"
+  mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache" \
+    "$DATA_DIR/rapidocr_models"
+  # Remove the old standalone ngrok agent; ngrok now runs in the app process.
+  compose --profile local-ngrok stop ngrok-local >/dev/null 2>&1 || true
+  compose --profile local-ngrok rm -sf ngrok-local >/dev/null 2>&1 || true
   start_services
   echo "Waiting for Acadmess services to become healthy..."
   for _ in $(seq 1 120); do
@@ -195,8 +199,11 @@ start_local() {
   [[ "${health:-}" == healthy ]] || { compose ps; echo "Web service did not become healthy." >&2; exit 1; }
   echo "Downloading/caching BGE embedding weights on first run (this may take a while)..."
   compose exec -T acadmess acadmess local model-warm
-  echo "Starting HTTPS MCP tunnel for ChatGPT / remote AI assistants..."
-  tunnel_start
+  if [[ -s "$DATA_DIR/.ngrok_token" || -n "$(local_env_value NGROK_AUTHTOKEN)" ]]; then
+    echo "ngrok is configured; copy the live MCP URL at http://localhost:8000/ui/connect."
+  else
+    echo "For ChatGPT access, add an ngrok token at http://localhost:8000/ui/connect."
+  fi
   echo
   echo "Acadmess is ready at http://localhost:8000 (no login required)"
   open_browser
@@ -241,7 +248,8 @@ update_local() {
 
 rebuild_local() {
   ensure_env
-  mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache"
+  mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache" \
+    "$DATA_DIR/rapidocr_models"
   start_services --build
   for _ in $(seq 1 120); do
     health="$(docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>/dev/null || true)"
@@ -267,61 +275,45 @@ reset_local() {
 
 tunnel_start() {
   ensure_env
-  local ngrok_token tunnel_url ngrok_logs
+  local ngrok_token tunnel_url
   ngrok_token="$(local_env_value NGROK_AUTHTOKEN)"
   stop_tunnel_providers
   rm -f "$TUNNEL_ENV"
-  if [[ -z "$ngrok_token" && -s "$DATA_DIR/.ngrok_token" ]]; then
-    compose --profile local-gateway up -d mcp-gateway
-    echo "Using saved in-UI ngrok authtoken; permanent MCP endpoint is active on http://localhost:8000/ui/connect."
+  compose up -d mcp-gateway
+  if [[ -n "$ngrok_token" || -s "$DATA_DIR/.ngrok_token" ]]; then
+    compose up -d --force-recreate acadmess
+    for _ in $(seq 1 90); do
+      health="$(docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>/dev/null || true)"
+      [[ "$health" == healthy ]] && break
+      sleep 2
+    done
+    [[ "${health:-}" == healthy ]] || {
+      echo "ERROR: Acadmess did not become healthy while starting the saved ngrok tunnel." >&2
+      return 1
+    }
+    echo "Acadmess started its saved ngrok tunnel; copy the live MCP URL at http://localhost:8000/ui/connect."
     return 0
   fi
-  compose up -d --force-recreate acadmess
-  if [[ -n "$ngrok_token" ]]; then
-    if ! compose --profile local-ngrok up -d mcp-gateway ngrok-local; then
-      echo "ERROR: Could not start ngrok. Check Docker and the local ngrok service." >&2
-      stop_tunnel_providers
-      return 1
-    fi
-    tunnel_url=""
-    for _ in $(seq 1 90); do
-      tunnel_url="$(compose --profile local-ngrok logs --no-color --tail=100 ngrok-local 2>&1 | grep -Eo 'url=https://[A-Za-z0-9.-]+' | tail -n 1 | sed 's/^url=//' || true)"
-      if [[ "$tunnel_url" =~ ^https://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]; then break; fi
-      tunnel_url=""
-      sleep 2
-    done
-    if [[ -z "$tunnel_url" ]]; then
-      ngrok_logs="$(compose --profile local-ngrok logs --no-color --tail=40 ngrok-local 2>&1 || true)"
-      ngrok_logs="${ngrok_logs//"$ngrok_token"/[redacted]}"
-      echo "ERROR: ngrok did not report an HTTPS endpoint. Check the ngrok service output:" >&2
-      printf '%s\n' "$ngrok_logs" >&2
-      stop_tunnel_providers
-      return 1
-    fi
-    activate_tunnel_url "$tunnel_url"
-    echo "Permanent MCP endpoint: $tunnel_url/mcp/"
-    echo "ngrok is active until you run: ./start.sh tunnel-stop"
-  else
-    if ! compose --profile local-tunnel up -d mcp-gateway cloudflare-quick; then
-      echo "ERROR: Could not start Cloudflare Quick Tunnel." >&2
-      stop_tunnel_providers
-      return 1
-    fi
-    tunnel_url=""
-    for _ in $(seq 1 60); do
-      tunnel_url="$(compose --profile local-tunnel logs cloudflare-quick 2>&1 | grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' | tail -n 1 || true)"
-      [[ -n "$tunnel_url" ]] && break
-      sleep 2
-    done
-    if [[ -z "$tunnel_url" ]]; then
-      echo "Cloudflare Quick Tunnel URL was not reported. Check logs." >&2
-      stop_tunnel_providers
-      return 1
-    fi
-    activate_tunnel_url "$tunnel_url"
-    echo "Temporary MCP endpoint: $tunnel_url/mcp/"
-    echo "Cloudflare Quick Tunnel is active until you run: ./start.sh tunnel-stop"
+
+  if ! compose --profile local-tunnel up -d cloudflare-quick; then
+    echo "ERROR: Could not start Cloudflare Quick Tunnel." >&2
+    stop_tunnel_providers
+    return 1
   fi
+  tunnel_url=""
+  for _ in $(seq 1 60); do
+    tunnel_url="$(compose --profile local-tunnel logs cloudflare-quick 2>&1 | grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' | tail -n 1 || true)"
+    [[ -n "$tunnel_url" ]] && break
+    sleep 2
+  done
+  if [[ -z "$tunnel_url" ]]; then
+    echo "Cloudflare Quick Tunnel URL was not reported. Check logs." >&2
+    stop_tunnel_providers
+    return 1
+  fi
+  activate_tunnel_url "$tunnel_url"
+  echo "Temporary MCP endpoint: $tunnel_url/mcp/"
+  echo "Cloudflare Quick Tunnel is active until you run: ./start.sh tunnel-stop"
   echo "Only MCP and required OAuth paths pass through the local allowlist proxy."
 }
 
@@ -342,10 +334,9 @@ ngrok_setup() {
 tunnel_stop() {
   ensure_env
   stop_tunnel_providers
-  compose_tunnel --profile local-tunnel --profile local-ngrok stop mcp-gateway || true
   rm -f "$TUNNEL_ENV"
   compose up -d --force-recreate acadmess
-  echo "Remote tunnel stopped; local dashboard remains available at http://localhost:8000."
+  echo "Cloudflare tunnel stopped; a saved ngrok connection reconnects automatically. Dashboard: http://localhost:8000."
 }
 
 gateway_start() {

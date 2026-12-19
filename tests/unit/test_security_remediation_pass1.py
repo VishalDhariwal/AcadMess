@@ -1,8 +1,5 @@
 """Regression checks for Pass 1 auth, worker, and container hardening."""
 
-import os
-import stat
-import subprocess
 import uuid
 from pathlib import Path
 
@@ -65,64 +62,40 @@ def test_local_ngrok_tunnel_is_limited_to_the_mcp_gateway() -> None:
     assert "location / { return 404; }" in gateway_config
 
 
-def test_local_tunnel_launcher_selects_provider_and_persists_discovered_url(tmp_path: Path) -> None:
-    launcher = ROOT / "start.sh"
-    fake_docker = """#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$COMPOSE_CALLS"
-if [[ "$*" == *"logs"* && "$*" == *"ngrok-local"* ]]; then
-  printf '%s\\n' 'lvl=info msg="started tunnel" url=https://assigned.ngrok-free.app'
-elif [[ "$*" == *"logs"* && "$*" == *"cloudflare-quick"* ]]; then
-  printf '%s\\n' 'INF Quick Tunnel ready at https://random.trycloudflare.com'
-fi
-"""
+def test_local_ocr_models_are_persistent_and_gateway_runs_by_default() -> None:
+    overlay = (ROOT / "docker-compose.local.yml").read_text()
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    app_block = overlay.split("  acadmess:\n", 1)[1].split("\n  acadmess-worker:", 1)[0]
+    worker_block = overlay.split("  acadmess-worker:\n", 1)[1].split("\n  mcp-gateway:", 1)[0]
+    gateway_block = overlay.split("  mcp-gateway:\n", 1)[1].split("\n  cloudflare-quick:", 1)[0]
 
-    for name, token, expected_url, active_provider in (
-        ("ngrok", "test-authtoken-secret", "https://assigned.ngrok-free.app", "ngrok-local"),
-        ("cloudflare", "", "https://random.trycloudflare.com", "cloudflare-quick"),
-    ):
-        root = tmp_path / name
-        bin_dir = root / "bin"
-        bin_dir.mkdir(parents=True)
-        (root / "start.sh").write_text(launcher.read_text())
-        env_lines = [
-            "POSTGRES_PASSWORD=" + "p" * 40,
-            "ACADMESS_SESSION_SECRET=" + "s" * 40,
-            "ACADMESS_PUBLIC_BASE_URL=http://localhost:8000",
-        ]
-        if token:
-            env_lines.append("NGROK_AUTHTOKEN=" + token)
-        (root / ".env.local").write_text("\n".join(env_lines) + "\n")
-        docker = bin_dir / "docker"
-        docker.write_text(fake_docker)
-        docker.chmod(0o755)
-        calls_file = root / "compose-calls.log"
-        environment = os.environ.copy()
-        environment.pop("NGROK_AUTHTOKEN", None)
-        environment["PATH"] = str(bin_dir) + os.pathsep + environment["PATH"]
-        environment["COMPOSE_CALLS"] = str(calls_file)
+    for service_block in (app_block, worker_block):
+        assert "./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models" in service_block
+    assert "chmod -R a+rwX /usr/local/lib/python3.11/site-packages/rapidocr/models" in dockerfile
+    assert "profiles: []" in gateway_block
 
-        result = subprocess.run(
-            ["bash", str(root / "start.sh"), "tunnel-start"],
-            cwd=root,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
 
-        assert result.returncode == 0, result.stderr
-        assert expected_url + "/mcp/" in result.stdout
-        if token:
-            assert token not in result.stdout + result.stderr
-        assert (root / ".env.tunnel").read_text() == (
-            "ACADMESS_PUBLIC_BASE_URL=" + expected_url + "\n"
-        )
-        assert stat.S_IMODE((root / ".env.local").stat().st_mode) == 0o600
-        calls = calls_file.read_text()
-        assert "up -d mcp-gateway " + active_provider in calls
-        inactive_provider = "cloudflare-quick" if token else "ngrok-local"
-        assert "up -d mcp-gateway " + inactive_provider not in calls
+def test_local_start_is_private_and_cloudflare_tunnel_is_opt_in() -> None:
+    overlay = (ROOT / "docker-compose.local.yml").read_text()
+    shell_launcher = (ROOT / "start.sh").read_text()
+    powershell_launcher = (ROOT / "start.ps1").read_text()
+    cmd_launcher = (ROOT / "start.cmd").read_text()
+
+    shell_start = shell_launcher.split("start_local() {", 1)[1].split("\n}\n", 1)[0]
+    powershell_start = powershell_launcher.split("{ $_ -in 'start','up' } {", 1)[1].split(
+        "\n  }\n  stop", 1
+    )[0]
+
+    assert "profiles: []" in overlay.split("  mcp-gateway:\n", 1)[1].split(
+        "\n  cloudflare-quick:", 1
+    )[0]
+    assert "profiles: [local-tunnel]" in overlay.split("  cloudflare-quick:\n", 1)[1].split(
+        "\n  ngrok-local:", 1
+    )[0]
+    assert "tunnel_start" not in shell_start
+    assert "Start-Tunnel" not in powershell_start
+    assert "ui/connect" in shell_start and "ui/connect" in powershell_start
+    assert "ExecutionPolicy Bypass" in cmd_launcher
 
 
 def test_api_and_worker_containers_drop_capabilities_and_run_as_non_root() -> None:

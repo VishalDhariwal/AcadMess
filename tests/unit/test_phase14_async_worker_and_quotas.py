@@ -329,7 +329,7 @@ def test_upload_enforces_max_size_and_workspace_quota(tmp_path: Path) -> None:
 def test_container_caches_ingestion_service_per_embed_flag(monkeypatch) -> None:
     calls: list[bool] = []
 
-    def fake_build(settings, *, with_embeddings: bool = True):
+    def fake_build(settings, *, with_embeddings: bool = True, progress_session_provider=None):
         calls.append(with_embeddings)
         return object()
 

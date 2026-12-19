@@ -19,6 +19,7 @@ from acadmess.api.ui.components import (
 )
 from acadmess.api.ui.data import (
     PortalSnapshot,
+    doc_processing_label,
     doc_version_num,
     is_doc_published,
     load_portal_snapshot,
@@ -248,10 +249,15 @@ def _render_materials_card(
         ext = "pptx" if doc.source_filename.lower().endswith(".pptx") else (
             "docx" if doc.source_filename.lower().endswith(".docx") else "pdf"
         )
+        processing_label = doc_processing_label(doc)
         status_pill = (
-            f'<span class="badge pub">{icon_check(12)} Published</span>'
-            if pub
-            else '<span class="badge draft">Draft</span>'
+            f'<span class="badge type">{processing_label}</span>'
+            if processing_label is not None
+            else (
+                f'<span class="badge pub">{icon_check(12)} Published</span>'
+                if pub
+                else '<span class="badge draft">Draft</span>'
+            )
         )
         next_pub = "false" if pub else "true"
         pub_lbl = "Unpublish" if pub else "Publish"

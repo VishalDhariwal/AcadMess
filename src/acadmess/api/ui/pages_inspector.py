@@ -9,7 +9,12 @@ from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import PortalUiDep
 from acadmess.api.ui.components import esc, render_app_shell
-from acadmess.api.ui.data import doc_version_num, is_doc_published, load_portal_snapshot
+from acadmess.api.ui.data import (
+    doc_processing_label,
+    doc_version_num,
+    is_doc_published,
+    load_portal_snapshot,
+)
 from acadmess.api.ui.icons import icon_check
 from acadmess.db.models import Document, IngestionJob, Page
 
@@ -120,10 +125,15 @@ def slide_inspector(
         for v in versions:
             v_pub = is_doc_published(v)
             v_num = doc_version_num(v)
+            v_processing_label = doc_processing_label(v)
             v_badge = (
-                f"<span class='badge pub'>{icon_check(11)} LIVE</span>"
-                if v_pub
-                else "<span class='badge draft'>Draft / Archived</span>"
+                f"<span class='badge type'>{v_processing_label}</span>"
+                if v_processing_label is not None
+                else (
+                    f"<span class='badge pub'>{icon_check(11)} LIVE</span>"
+                    if v_pub
+                    else "<span class='badge draft'>Draft / Archived</span>"
+                )
             )
             current_tag = " <strong>(Viewing)</strong>" if v.id == doc.id else ""
             created = v.created_at.strftime("%Y-%m-%d %H:%M") if v.created_at else "—"
@@ -231,10 +241,15 @@ def slide_inspector(
 </div>"""
             )
 
+    processing_label = doc_processing_label(doc)
     status_badge = (
-        f"<span class='badge pub'>{icon_check(12)} Published</span>"
-        if is_pub
-        else "<span class='badge draft'>Draft</span>"
+        f"<span class='badge type'>{processing_label}</span>"
+        if processing_label is not None
+        else (
+            f"<span class='badge pub'>{icon_check(12)} Published</span>"
+            if is_pub
+            else "<span class='badge draft'>Draft</span>"
+        )
     )
     body_html = f"""
 <div style="font-size:0.83rem;color:var(--muted);margin-bottom:10px;">

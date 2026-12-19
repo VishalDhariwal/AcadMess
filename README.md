@@ -69,12 +69,12 @@ Run the full AcadMess stack on your laptop **without installing Python, PostgreS
   ```
 - **Windows (PowerShell)**:
   ```powershell
-  ./start.ps1 up
+  .\start.cmd up
   ```
 Open **`http://localhost:8000`** and click **Get started** — Local Edition initializes your private workspace automatically with no account or login needed.
 
 ### 3. Connect ChatGPT (Permanent URL with ngrok)
-By default, `up` starts a temporary Cloudflare Quick Tunnel (`trycloudflare.com`, whose URL changes on restart). To get a **permanent HTTPS URL** that stays the same across restarts:
+To connect ChatGPT, open `http://localhost:8000/ui/connect` and paste an ngrok authtoken. The app starts a permanent HTTPS MCP tunnel and saves the token for future restarts. `up` does not start a public tunnel when no token is saved.
 
 #### Recommended: Set up directly in the UI (No terminal needed)
 1. Open **`http://localhost:8000/ui/connect`**.
@@ -89,7 +89,7 @@ By default, `up` starts a temporary Cloudflare Quick Tunnel (`trycloudflare.com`
   ```
 - **Windows (PowerShell)**:
   ```powershell
-  .\start.ps1 ngrok-setup
+  .\start.cmd ngrok-setup
   ```
 Paste your ngrok authtoken when prompted. Every future `up` will automatically reuse the same URL.
 
@@ -106,7 +106,7 @@ Paste your ngrok authtoken when prompted. Every future `up` will automatically r
   ```
 - **Windows (PowerShell)**:
   ```powershell
-  .\start.ps1 claude-config local-owner@acadmess.invalid
+  .\start.cmd claude-config local-owner@acadmess.invalid
   ```
 Copy the printed `mcpServers` block into Claude Desktop's `claude_desktop_config.json` and restart Claude Desktop.
 
