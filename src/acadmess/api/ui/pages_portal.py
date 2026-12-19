@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from acadmess.api.deps import PortalContext, PortalUiDep
@@ -37,8 +38,41 @@ from acadmess.api.ui.icons import (
 from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import OAuthClient, OAuthToken
 from acadmess.local_mode import issue_local_mcp_pairing_code
+from acadmess.local_tunnel import (
+    get_active_tunnel_url,
+    load_saved_ngrok_token,
+    save_ngrok_token,
+    start_ngrok_tunnel,
+)
 
 router = APIRouter(tags=["portal-ui"])
+
+
+class LocalNgrokConnectIn(BaseModel):
+    authtoken: str
+
+
+@router.post("/api/local/ngrok/connect")
+def local_ngrok_connect(payload: LocalNgrokConnectIn, ctx: PortalUiDep) -> dict[str, str]:
+    """Verify an ngrok authtoken, open the HTTPS tunnel, and persist it locally."""
+    cfg = ctx.container.settings
+    if cfg.deployment_mode != "local":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+    try:
+        tunnel_url = start_ngrok_tunnel(payload.authtoken)
+        save_ngrok_token(cfg, payload.authtoken)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    cfg.public_base_url = tunnel_url
+    return {
+        "status": "connected",
+        "public_base_url": tunnel_url,
+        "mcp_url": f"{tunnel_url}/mcp/",
+    }
 
 _GUIDE_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _ALLOWED_GUIDE_IMAGES = frozenset({
@@ -649,10 +683,29 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
             f'<button type="button" class="btn btn-outline btn-sm connect-revoke" data-client-id="{esc(token.client_id)}">Disconnect</button></div>'
             for token in active_tokens
         ) or '<div class="connect-status connect-status-idle">No external MCP clients authorized</div>'
+        has_saved_ngrok = load_saved_ngrok_token(ctx.container.settings) is not None
+        ngrok_connected = bool(
+            get_active_tunnel_url()
+            or (mcp_url.startswith("https://") and "ngrok" in mcp_url)
+        )
+        ngrok_badge_html = (
+            '<span id="local-ngrok-badge" class="connect-status connect-status-active">Connected</span>'
+            if ngrok_connected
+            else '<span id="local-ngrok-badge" class="connect-status" hidden>Connected</span>'
+        )
+        ngrok_status_text = (
+            "Connected! Your permanent ngrok URL is active and saved for future restarts."
+            if ngrok_connected
+            else (
+                "ngrok token saved. Paste a new authtoken anytime to reconnect or replace it."
+                if has_saved_ngrok
+                else "Paste your free ngrok authtoken to get a permanent HTTPS URL that stays the same across restarts."
+            )
+        )
         tunnel_instructions = (
-            f"Your HTTPS endpoint is <code>{esc(mcp_url)}</code>."
+            f'Your HTTPS endpoint is <code id="local-mcp-url-inline">{esc(mcp_url)}</code>.'
             if mcp_url.startswith("https://")
-            else "ChatGPT Cloud cannot access localhost. Start the optional HTTPS MCP tunnel with <code>./start.sh tunnel-start</code> (Windows: <code>./start.ps1 tunnel-start</code>) and copy its temporary endpoint."
+            else "ChatGPT Cloud cannot access localhost. Paste your free ngrok authtoken below to get a permanent HTTPS URL instantly."
         )
         body_html = f"""
 <section class="connect-page" aria-labelledby="connect-page-title">
@@ -663,10 +716,20 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
   <button type="button" class="connect-tab" role="tab" aria-selected="false" data-connect-tab="guide">ChatGPT Setup Guide</button>
  </div>
  <div class="connect-tab-panel" data-connect-panel="connection">
-  <section class="card connect-url-card"><h2>Local MCP endpoint</h2><div class="connect-url-control"><code id="local-mcp-url">{esc(mcp_url)}</code><button type="button" class="btn btn-primary local-copy-button" data-copy-target="local-mcp-url" data-copy-status="local-url-copy-status" data-copy-label="Copy URL" aria-label="Copy MCP endpoint URL">Copy URL</button><span id="local-url-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span></div><p>{tunnel_instructions}</p>
+  <section class="card connect-url-card"><h2>Local MCP endpoint</h2><div class="connect-url-control"><code id="local-mcp-url">{esc(mcp_url)}</code><button type="button" class="btn btn-primary local-copy-button" data-copy-target="local-mcp-url" data-copy-status="local-url-copy-status" data-copy-label="Copy URL" aria-label="Copy MCP endpoint URL">Copy URL</button><span id="local-url-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span></div><p id="local-tunnel-instructions">{tunnel_instructions}</p>
   <ol><li>Add the HTTPS endpoint as a custom MCP connector in ChatGPT or another remote client.</li><li>When the client opens Acadmess authorization, enter this one-time approval code:</li></ol>
   <div class="local-pair-code"><div class="local-pair-code-main"><span class="local-pair-code-label">One-time approval code</span><code id="local-pairing-code">{esc(pairing_code)}</code><span class="local-pair-code-expiry">Expires in 10 minutes · one use</span></div><div class="local-pair-code-actions"><button type="button" class="btn btn-outline local-copy-button" data-copy-target="local-pairing-code" data-copy-status="local-code-copy-status" data-copy-label="Copy code" aria-label="Copy one-time approval code">Copy code</button><span id="local-code-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span></div></div>
   <p>ChatGPT requires your own access and any applicable workspace permissions. This code grants the displayed personal workspace to the client requesting access.</p></section>
+  <section class="card connect-url-card"><div class="connect-url-heading"><h2>Permanent URL with ngrok</h2>{ngrok_badge_html}</div>
+  <p class="muted" style="margin-top:6px;">No terminal setup needed. Sign up or log in to ngrok, copy your authtoken, and paste it below.</p>
+  <div style="margin-top:8px;">
+   <a class="btn btn-outline btn-sm" href="https://dashboard.ngrok.com/get-started/your-authtoken" target="_blank" rel="noopener noreferrer">Get ngrok token &nearr;</a>
+  </div>
+  <form id="local-ngrok-form" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;">
+   <input id="local-ngrok-token" type="password" class="form-input" style="flex:1;min-width:240px;" placeholder="Paste your ngrok authtoken..." autocomplete="off" required />
+   <button type="submit" id="local-ngrok-connect-btn" class="btn btn-primary">Connect</button>
+  </form>
+  <div id="local-ngrok-status" class="connect-copy-status" style="margin-top:8px;min-height:18px;" role="status" aria-live="polite">{esc(ngrok_status_text)}</div></section>
   <section class="card"><h2>Connection status</h2><div class="connect-auth-list">{connections}</div>
   <p class="muted">Only clients that completed OAuth appear as authorized here. Use Disconnect to revoke their tokens.</p></section>
   <section class="card connect-troubleshooting"><h2>Privacy</h2><p>Files and embeddings stay on this computer. When you ask an external LLM a question, Acadmess sends the retrieved passages and your query to that provider for its response. Never share the temporary tunnel URL or approval code.</p></section>
@@ -689,7 +752,7 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
       <h3>Enter your AcadMess server details</h3>
       <ul>
        <li><strong>Name:</strong> <code>AcadMess</code></li>
-       <li><strong>Connection:</strong> Keep <strong>Server URL</strong> selected and paste your HTTPS URL ending with <code>/mcp/</code> (<code>{esc(mcp_url)}</code>)</li>
+       <li><strong>Connection:</strong> Keep <strong>Server URL</strong> selected and paste your HTTPS URL ending with <code>/mcp/</code> (<code id="local-guide-mcp-url">{esc(mcp_url)}</code>)</li>
        <li><strong>Authentication:</strong> Keep <code>OAuth</code> selected</li>
        <li>Check <strong>I understand and want to continue</strong>, then click <strong>Create as a plugin</strong>.</li>
       </ul>
@@ -768,6 +831,62 @@ document.querySelectorAll('.connect-tab').forEach((tab) => {
     });
   });
 });
+const localNgrokForm = document.getElementById('local-ngrok-form');
+if (localNgrokForm) {
+  localNgrokForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = document.getElementById('local-ngrok-token');
+    const btn = document.getElementById('local-ngrok-connect-btn');
+    const status = document.getElementById('local-ngrok-status');
+    const token = (input?.value || '').trim();
+    if (!token) {
+      if (status) { status.textContent = 'Please paste your ngrok authtoken.'; status.classList.add('is-error'); }
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (status) { status.textContent = 'Verifying token and starting ngrok tunnel...'; status.classList.remove('is-error'); }
+    try {
+      const response = await fetch('/api/local/ngrok/connect', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({authtoken: token}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (status) { status.textContent = data.detail || 'Could not connect ngrok.'; status.classList.add('is-error'); }
+        return;
+      }
+      const mcpUrlEl = document.getElementById('local-mcp-url');
+      const guideUrlEl = document.getElementById('local-guide-mcp-url');
+      const instrEl = document.getElementById('local-tunnel-instructions');
+      if (mcpUrlEl && data.mcp_url) mcpUrlEl.textContent = data.mcp_url;
+      if (guideUrlEl && data.mcp_url) guideUrlEl.textContent = data.mcp_url;
+      if (instrEl && data.mcp_url) {
+        instrEl.textContent = '';
+        instrEl.append('Your HTTPS endpoint is ');
+        const codeEl = document.createElement('code');
+        codeEl.id = 'local-mcp-url-inline';
+        codeEl.textContent = data.mcp_url;
+        instrEl.append(codeEl, '.');
+      }
+      if (input) input.value = '';
+      const badge = document.getElementById('local-ngrok-badge');
+      if (badge) {
+        badge.hidden = false;
+        badge.classList.add('connect-status-active');
+        badge.textContent = 'Connected';
+      }
+      if (status) {
+        status.classList.remove('is-error');
+        status.textContent = 'Connected! Permanent MCP URL is active and saved for future restarts.';
+      }
+    } catch (err) {
+      if (status) { status.textContent = 'Network error while connecting ngrok.'; status.classList.add('is-error'); }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
 document.querySelectorAll('.local-copy-button').forEach((button) => {
   button.addEventListener('click', () => copyLocalIntegrationText(button));
 });

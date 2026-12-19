@@ -74,25 +74,24 @@ Run the full AcadMess stack on your laptop **without installing Python, PostgreS
 Open **`http://localhost:8000`** and click **Get started** — Local Edition initializes your private workspace automatically with no account or login needed.
 
 ### 3. Connect ChatGPT (Permanent URL with ngrok)
-By default, `up` starts a temporary Cloudflare Quick Tunnel (`trycloudflare.com`, whose URL changes on restart). Follow these exact one-time steps to get a **permanent HTTPS URL** that never changes across restarts:
+By default, `up` starts a temporary Cloudflare Quick Tunnel (`trycloudflare.com`, whose URL changes on restart). To get a **permanent HTTPS URL** that stays the same across restarts:
 
-#### macOS / Linux
-1. Create a free account at [ngrok.com](https://ngrok.com) and copy your authtoken from [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken).
-2. Inside your unzipped `acadmess-local` (or cloned `AcadMess`) folder, make sure AcadMess is started (`./start.sh up`), then run:
-   ```bash
-   ./start.sh ngrok-setup
-   ```
-3. Paste your ngrok authtoken at the hidden prompt and press **Enter**.
-4. Copy the printed permanent URL (`https://<your-domain>.ngrok-free.dev/mcp/`) — or find it anytime on `http://localhost:8000/ui/connect`. Every future `./start.sh up` will automatically reuse this same URL.
+#### Recommended: Set up directly in the UI (No terminal needed)
+1. Open **`http://localhost:8000/ui/connect`**.
+2. In the **Permanent URL with ngrok** card, click **Get ngrok token ↗** (opens [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) to sign up/log in for free and copy your authtoken).
+3. Paste your authtoken into the input box and click **Connect**.
+4. Once it shows **Connected**, copy your permanent `https://<your-domain>.ngrok-free.dev/mcp/` URL right from the page — it is saved automatically and reused on every future restart.
 
-#### Windows (PowerShell)
-1. Create a free account at [ngrok.com](https://ngrok.com) and copy your authtoken from [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken).
-2. Open PowerShell inside your unzipped `acadmess-local` (or cloned `AcadMess`) folder, make sure AcadMess is started (`.\start.ps1 up`), then run:
-   ```powershell
-   .\start.ps1 ngrok-setup
-   ```
-3. Paste your ngrok authtoken at the hidden prompt and press **Enter**.
-4. Copy the printed permanent URL (`https://<your-domain>.ngrok-free.dev/mcp/`) — or find it anytime on `http://localhost:8000/ui/connect`. Every future `.\start.ps1 up` will automatically reuse this same URL.
+#### Alternative: Terminal setup (Optional)
+- **macOS / Linux**:
+  ```bash
+  ./start.sh ngrok-setup
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  .\start.ps1 ngrok-setup
+  ```
+Paste your ngrok authtoken when prompted. Every future `up` will automatically reuse the same URL.
 
 #### Add AcadMess inside ChatGPT
 1. Open `http://localhost:8000/ui/connect` (also includes a visual **ChatGPT Setup Guide** tab).

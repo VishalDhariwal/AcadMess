@@ -1,5 +1,7 @@
 """FastAPI application factory assembling REST routes, Inspector UI, OAuth, and MCP."""
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse, urlsplit
 
@@ -27,8 +29,62 @@ from acadmess.api.routes_oauth import router as oauth_router
 from acadmess.api.routes_workspaces import router as workspaces_router
 from acadmess.auth.oauth_server import AcadmessOAuthProvider
 from acadmess.auth.verifier import AcadmessTokenVerifier, build_http_scope_resolver
+from acadmess.local_tunnel import load_saved_ngrok_token, start_ngrok_tunnel, stop_ngrok_tunnel
 from acadmess.mcp.handlers import AcademicToolHandler
 from acadmess.mcp.server import create_mcp_server
+
+_LOCAL_NGROK_HOST_PATTERNS = (
+    "*.ngrok-free.dev",
+    "*.ngrok-free.app",
+    "*.ngrok.app",
+    "*.ngrok.io",
+)
+
+
+def _rewrite_www_authenticate(header_value: str, public_base_url: str) -> str:
+    """Keep RFC 9728 resource_metadata aligned with a dynamically started tunnel URL."""
+    base = public_base_url.rstrip("/")
+    marker = 'resource_metadata="'
+    idx = header_value.find(marker)
+    if idx == -1:
+        return header_value
+    start = idx + len(marker)
+    end = header_value.find('"', start)
+    if end == -1:
+        return header_value
+    current = header_value[start:end]
+    parsed = urlsplit(current)
+    updated = f"{base}{parsed.path or '/.well-known/oauth-protected-resource/mcp'}"
+    return f"{header_value[:start]}{updated}{header_value[end:]}"
+
+
+def _build_dynamic_oauth_metadata(base_url: str) -> dict[str, object]:
+    base = base_url.rstrip("/")
+    return {
+        "issuer": f"{base}/",
+        "authorization_endpoint": f"{base}/authorize",
+        "token_endpoint": f"{base}/token",
+        "registration_endpoint": f"{base}/register",
+        "revocation_endpoint": f"{base}/revoke",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "revocation_endpoint_auth_methods_supported": [
+            "client_secret_post",
+            "client_secret_basic",
+        ],
+        "code_challenge_methods_supported": ["S256"],
+    }
+
+
+def _build_dynamic_prm_metadata(base_url: str) -> dict[str, object]:
+    base = base_url.rstrip("/")
+    return {
+        "resource": f"{base}/mcp",
+        "authorization_servers": [f"{base}/"],
+        "scopes_supported": [],
+        "bearer_methods_supported": ["header"],
+    }
 
 
 class LocalOriginProtectionMiddleware:
@@ -121,6 +177,8 @@ def create_app(
         )
         parsed_base = urlparse(cfg.public_base_url)
         allowed_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*", "testserver"]
+        if cfg.deployment_mode == "local":
+            allowed_hosts.extend(_LOCAL_NGROK_HOST_PATTERNS)
         if parsed_base.netloc and parsed_base.netloc not in allowed_hosts:
             allowed_hosts.append(parsed_base.netloc)
         transport_sec = TransportSecuritySettings(
@@ -136,12 +194,30 @@ def create_app(
             transport_security=transport_sec,
         )
 
+        def _autostart_local_ngrok() -> None:
+            if cfg.deployment_mode != "local":
+                return
+            if cfg.public_base_url.startswith("https://"):
+                return
+            saved_token = load_saved_ngrok_token(cfg)
+            if not saved_token:
+                return
+            try:
+                tunnel_url = start_ngrok_tunnel(saved_token)
+                cfg.public_base_url = tunnel_url
+            except Exception as exc:
+                # Keep the local server healthy even if ngrok is offline or token revoked.
+                logging.getLogger(__name__).warning("ngrok auto-start failed: %s", exc)
+
         @asynccontextmanager
         async def _lifespan(_app: FastAPI):
+            await asyncio.to_thread(_autostart_local_ngrok)
             try:
                 async with mcp_server.session_manager.run():
                     yield
             finally:
+                if cfg.deployment_mode == "local":
+                    stop_ngrok_tunnel()
                 active_container.shutdown_worker()
 
         app = FastAPI(title="Acadmess API", version="0.1.0", lifespan=_lifespan)
@@ -168,6 +244,10 @@ def create_app(
     @app.middleware("http")
     async def security_headers(request, call_next):
         response = await call_next(request)
+        if cfg.deployment_mode == "local" and "www-authenticate" in response.headers:
+            response.headers["www-authenticate"] = _rewrite_www_authenticate(
+                response.headers["www-authenticate"], cfg.public_base_url
+            )
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault(
@@ -202,6 +282,22 @@ def create_app(
         return {"status": "ok"}
 
     if oauth_enabled and auth_settings is not None:
+        if cfg.deployment_mode == "local":
+            @app.get("/.well-known/oauth-authorization-server")
+            def _local_oauth_as_metadata() -> JSONResponse:
+                return JSONResponse(
+                    _build_dynamic_oauth_metadata(cfg.public_base_url),
+                    headers={"Cache-Control": "no-store"},
+                )
+
+            @app.get("/.well-known/oauth-protected-resource")
+            @app.get("/.well-known/oauth-protected-resource/mcp")
+            def _local_oauth_prm_metadata() -> JSONResponse:
+                return JSONResponse(
+                    _build_dynamic_prm_metadata(cfg.public_base_url),
+                    headers={"Cache-Control": "no-store"},
+                )
+
         app.router.routes.extend(
             create_auth_routes(
                 provider=oauth_provider,
@@ -236,7 +332,13 @@ def create_app(
     app.add_middleware(SensitiveRequestRateLimitMiddleware)
 
     if cfg.deployment_mode == "local":
-        local_hosts = ["localhost", "127.0.0.1", "[::1]", "testserver"]
+        local_hosts = [
+            "localhost",
+            "127.0.0.1",
+            "[::1]",
+            "testserver",
+            *_LOCAL_NGROK_HOST_PATTERNS,
+        ]
         public_hostname = urlparse(cfg.public_base_url).hostname
         if public_hostname and public_hostname not in local_hosts:
             local_hosts.append(public_hostname)

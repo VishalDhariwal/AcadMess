@@ -203,6 +203,11 @@ tunnel_start() {
   ngrok_token="$(local_env_value NGROK_AUTHTOKEN)"
   stop_tunnel_providers
   rm -f "$TUNNEL_ENV"
+  if [[ -z "$ngrok_token" && -s "$DATA_DIR/.ngrok_token" ]]; then
+    compose --profile local-gateway up -d mcp-gateway
+    echo "Using saved in-UI ngrok authtoken; permanent MCP endpoint is active on http://localhost:8000/ui/connect."
+    return 0
+  fi
   compose up -d --force-recreate acadmess
   if [[ -n "$ngrok_token" ]]; then
     if ! compose --profile local-ngrok up -d mcp-gateway ngrok-local; then

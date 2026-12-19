@@ -243,6 +243,12 @@ def render_modals(
 ) -> str:
     upload_modal = ""
     if ctx.can_edit_courses:
+        upload_add_subject = (
+            '<button type="button" class="btn btn-outline btn-sm" '
+            'onclick="openModal(\'subject-modal\')">+ Subject</button>'
+            if ctx.can_create_subject
+            else ""
+        )
         upload_modal = f"""
 <div class="modal-backdrop" id="upload-modal">
   <div class="modal-card">
@@ -267,9 +273,13 @@ def render_modals(
       <div class="grid-2" style="margin-top:8px;">
         <div>
           <label class="form-label">Subject</label>
-          <select class="form-select" name="subject_code" id="modal-upload-subject" required>
-            {subject_options_html}
-          </select>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <select class="form-select" name="subject_code" id="modal-upload-subject"
+              style="min-width:0;flex:1;" required>
+              {subject_options_html}
+            </select>
+            {upload_add_subject}
+          </div>
         </div>
         <div>
           <label class="form-label">Unit (optional)</label>
@@ -1026,8 +1036,26 @@ if (modalSubjectForm) {{
         term: fd.get('term') || null
       }})
     }});
-    if (res.ok) {{ location.reload(); }}
-    else {{
+    if (res.ok) {{
+      const uploadModal = document.getElementById('upload-modal');
+      if (uploadModal?.classList.contains('open')) {{
+        const subject = await res.json();
+        const uploadSubject = document.getElementById('modal-upload-subject');
+        if (uploadSubject) {{
+          const option = document.createElement('option');
+          option.value = subject.code;
+          option.dataset.uni = subject.university;
+          option.textContent = subject.code + ' — ' + subject.name;
+          uploadSubject.appendChild(option);
+          uploadSubject.value = subject.code;
+          uploadSubject.dispatchEvent(new Event('change'));
+        }}
+        closeModal('subject-modal');
+        e.target.reset();
+        st.classList.remove('err');
+        st.textContent = '';
+      }} else {{ location.reload(); }}
+    }} else {{
       st.classList.add('err');
       st.textContent = await res.text();
     }}

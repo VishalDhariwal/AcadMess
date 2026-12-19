@@ -100,6 +100,12 @@ function Start-Tunnel {
   $ngrokToken = Get-LocalEnvValue 'NGROK_AUTHTOKEN'
   Stop-TunnelProviders
   Remove-Item $TunnelEnv -Force -ErrorAction SilentlyContinue
+  $uiTokenFile = Join-Path $DataDir '.ngrok_token'
+  if (-not $ngrokToken -and (Test-Path $uiTokenFile) -and ((Get-Item $uiTokenFile).Length -gt 0)) {
+    Invoke-Compose @('--profile','local-gateway','up','-d','mcp-gateway')
+    Write-Host 'Using saved in-UI ngrok authtoken; permanent MCP endpoint is active on http://localhost:8000/ui/connect.'
+    return
+  }
   $url = $null
   if ($ngrokToken) {
     Invoke-Compose @('--profile','local-ngrok','up','-d','mcp-gateway','ngrok-local')
