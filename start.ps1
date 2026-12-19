@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('start','up','stop','status','update','backup','reset','tunnel-start','tunnel-stop','ngrok-setup','gateway-start','gateway-stop','claude-config','help')]
+  [ValidateSet('start','up','stop','status','update','rebuild','backup','reset','tunnel-start','tunnel-stop','ngrok-setup','gateway-start','gateway-stop','claude-config','help')]
   [string]$Command = 'start'
 )
 $ErrorActionPreference = 'Stop'
@@ -11,11 +11,14 @@ $DataDir = Join-Path $Root 'local-data'
 $BackupDir = Join-Path $Root 'backups'
 
 function Get-Secret {
-  $bytes = [byte[]]::new(32)
-  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-  $rng.GetBytes($bytes)
-  $rng.Dispose()
-  return ([BitConverter]::ToString($bytes)).Replace('-','').ToLowerInvariant()
+  do {
+    $bytes = [byte[]]::new(32)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $secret = ([BitConverter]::ToString($bytes)).Replace('-','').ToLowerInvariant()
+  } while (@($secret.ToCharArray() | Select-Object -Unique).Count -lt 12)
+  return $secret
 }
 function Get-LocalEnvValue([string]$Key) {
   if (-not (Test-Path $EnvFile)) { return '' }
@@ -74,22 +77,77 @@ ACADMESS_RENDER_TMP_DIR=/app/data/render_tmp
   }
   $envText = (Get-Content -Raw $EnvFile) -replace "`r`n", "`n"
   foreach ($key in @('POSTGRES_PASSWORD','ACADMESS_SESSION_SECRET')) {
-    if ($envText -notmatch "(?m)^$key=([A-Za-z0-9_-]{32,})\s*$") { throw "$key is missing or too short in .env.local" }
+    $secretMatches = [regex]::Matches($envText, "(?m)^$key=([^`r`n]*)$")
+    if ($secretMatches.Count -ne 1 -or $secretMatches[0].Groups[1].Value -cnotmatch '^[a-f0-9]{64}$') {
+      throw "$key must appear once as a 64-character generated hex secret in .env.local. Secret values are never printed."
+    }
+    $uniqueChars = @($secretMatches[0].Groups[1].Value.ToCharArray() | Select-Object -Unique).Count
+    if ($uniqueChars -lt 12) {
+      $replacement = "$key=$(Get-Secret)"
+      $lines = @(Get-Content $EnvFile)
+      for ($i=0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match "^$([regex]::Escape($key))=") { $lines[$i] = $replacement }
+      }
+      Write-UnixFile $EnvFile (($lines -join "`n") + "`n")
+      Write-Host "Regenerated a low-diversity local $key without changing stored documents."
+    }
+  }
+}
+function Invoke-ComposeCommand {
+  param([string[]]$ComposeArgs, [string]$InputText = $null)
+  $savedEnv = @{}
+  foreach ($key in @('POSTGRES_USER','POSTGRES_PASSWORD','POSTGRES_DB')) {
+    $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+    [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+  }
+  try {
+    if ($null -ne $InputText) { $InputText | & docker compose @ComposeArgs }
+    else { & docker compose @ComposeArgs }
+    if ($LASTEXITCODE -ne 0) { throw "docker compose failed ($LASTEXITCODE)" }
+  } finally {
+    foreach ($key in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process') }
   }
 }
 function Invoke-Compose {
-  param([string[]]$ComposeArgs)
+  param([string[]]$ComposeArgs, [string]$InputText = $null)
   $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'-f',(Join-Path $Root 'docker-compose.yml'),'-f',(Join-Path $Root 'docker-compose.local.yml')) + $ComposeArgs
-  & docker compose @invokeArgs
-  if ($LASTEXITCODE -ne 0) { throw "docker compose failed ($LASTEXITCODE)" }
+  Invoke-ComposeCommand $invokeArgs $InputText
 }
 function Invoke-TunnelCompose {
-  param([string[]]$ComposeArgs)
+  param([string[]]$ComposeArgs, [string]$InputText = $null)
   if (Test-Path $TunnelEnv) {
     $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'--env-file',$TunnelEnv,'-f',(Join-Path $Root 'docker-compose.yml'),'-f',(Join-Path $Root 'docker-compose.local.yml')) + $ComposeArgs
-    & docker compose @invokeArgs
-    if ($LASTEXITCODE -ne 0) { throw "docker compose failed ($LASTEXITCODE)" }
-  } else { Invoke-Compose $ComposeArgs }
+    Invoke-ComposeCommand $invokeArgs $InputText
+  } else { Invoke-Compose $ComposeArgs $InputText }
+}
+
+function Sync-LocalDatabasePassword {
+  $dbUser = Get-LocalEnvValue 'POSTGRES_USER'
+  if (-not $dbUser) { $dbUser = 'acadmess' }
+  $dbPassword = Get-LocalEnvValue 'POSTGRES_PASSWORD'
+  if ($dbUser -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw 'POSTGRES_USER must be a simple PostgreSQL role name.' }
+  Invoke-TunnelCompose @('up','-d','postgres','libreoffice')
+  Write-Host 'Waiting for the local PostgreSQL service...'
+  $postgresHealth = ''
+  for ($i=0; $i -lt 60 -and $postgresHealth -ne 'healthy'; $i++) {
+    $postgresHealth = docker inspect --format '{{.State.Health.Status}}' acadmess-local-postgres 2>$null
+    if ($postgresHealth -ne 'healthy') { Start-Sleep -Seconds 2 }
+  }
+  if ($postgresHealth -ne 'healthy') { throw 'PostgreSQL did not become healthy; local data has not been changed.' }
+  $sql = "ALTER ROLE `"$dbUser`" WITH PASSWORD '$dbPassword';"
+  try {
+    Invoke-TunnelCompose @('exec','-T','postgres','psql','-v','ON_ERROR_STOP=1','-U',$dbUser,'-d','postgres') $sql | Out-Null
+  } catch {
+    throw 'Could not synchronize the PostgreSQL login with .env.local. The database volume and uploaded files were preserved. Confirm POSTGRES_USER still names the original Local Edition database owner.'
+  }
+}
+
+function Start-LocalServices {
+  param([switch]$Build)
+  Sync-LocalDatabasePassword
+  $composeArgs = @('up','-d')
+  if ($Build) { $composeArgs += '--build' }
+  Invoke-TunnelCompose $composeArgs
 }
 function Stop-TunnelProviders {
   try { Invoke-Compose @('--profile','local-tunnel','--profile','local-ngrok','stop','cloudflare-quick','ngrok-local') 2>$null | Out-Null } catch {}
@@ -141,7 +199,7 @@ switch ($Command) {
   { $_ -in 'start','up' } {
     Ensure-Env
     New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache') | Out-Null
-    Invoke-Compose @('up','-d')
+    Start-LocalServices
     $ready = $false
     for ($i=0; $i -lt 120; $i++) {
       $health = docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>$null
@@ -159,7 +217,20 @@ switch ($Command) {
   }
   stop { Ensure-Env; Invoke-TunnelCompose @('--profile','local-tunnel','--profile','local-ngrok','down'); Remove-Item $TunnelEnv -Force -ErrorAction SilentlyContinue; Write-Host 'Stopped; data is preserved.' }
   status { Ensure-Env; Invoke-TunnelCompose @('--profile','local-tunnel','--profile','local-ngrok','ps'); docker inspect --format 'Web health: {{.State.Health.Status}}' acadmess-local-app 2>$null; Write-Host 'Dashboard: http://localhost:8000'; if (Test-Path $TunnelEnv) { $tunnelUrl = (Get-Content $TunnelEnv | Where-Object { $_ -like 'ACADMESS_PUBLIC_BASE_URL=*' }).Split('=',2)[1]; Write-Host "MCP endpoint: $tunnelUrl/mcp/" } }
-  update { Ensure-Env; Invoke-TunnelCompose @('pull','acadmess','acadmess-worker','libreoffice'); Invoke-TunnelCompose @('up','-d'); Write-Host 'Updated; migrations run during app startup.' }
+  update { Ensure-Env; Invoke-TunnelCompose @('pull','acadmess','acadmess-worker','libreoffice'); Start-LocalServices; Write-Host 'Updated; migrations run during app startup.' }
+  rebuild {
+    Ensure-Env
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'storage'),(Join-Path $DataDir 'render_tmp'),(Join-Path $DataDir 'hf_cache') | Out-Null
+    Start-LocalServices -Build
+    $ready = $false
+    for ($i=0; $i -lt 120; $i++) {
+      $health = docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>$null
+      if ($health -eq 'healthy') { $ready = $true; break }
+      Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { Invoke-TunnelCompose @('ps'); throw 'Web service did not become healthy after rebuilding the local image.' }
+    Write-Host 'Local source image rebuilt; Acadmess is ready at http://localhost:8000.'
+  }
   backup {
     Ensure-Env
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
@@ -219,5 +290,5 @@ switch ($Command) {
     Write-Host 'Add this entry to Claude Desktop under mcpServers:'
     $config | ConvertTo-Json -Depth 8
   }
-  help { Write-Host 'Usage: .\start.ps1 start|up|stop|status|update|backup|reset|tunnel-start|tunnel-stop|ngrok-setup|gateway-start|gateway-stop|claude-config <email>' }
+  help { Write-Host 'Usage: .\start.ps1 start|up|stop|status|update|rebuild|backup|reset|tunnel-start|tunnel-stop|ngrok-setup|gateway-start|gateway-stop|claude-config <email>' }
 }

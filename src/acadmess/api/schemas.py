@@ -99,6 +99,9 @@ class IngestionJobOut(BaseModel):
     document_id: uuid.UUID
     status: str
     stage: str
+    progress_pct: int = Field(
+        0, description="Estimated completion based on the current ingestion stage."
+    )
     error_message: str | None = None
     stats_json: dict[str, Any] = Field(default_factory=dict)
     started_at: datetime | None = None

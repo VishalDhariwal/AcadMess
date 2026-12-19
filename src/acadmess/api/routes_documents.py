@@ -103,6 +103,7 @@ def _job_to_out(job: IngestionJob, doc: Document | None = None) -> IngestionJobO
         document_id=job.document_id,
         status=job.status,
         stage=job.stage,
+        progress_pct=job.progress_pct,
         error_message=job.error_message,
         stats_json=public_stats,
         started_at=job.started_at,

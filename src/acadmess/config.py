@@ -25,7 +25,10 @@ _KNOWN_PLACEHOLDER_PARTS = (
 
 
 def _is_strong_deployment_secret(value: str | None, *, min_length: int = 32) -> bool:
-    if not value or len(value) < min_length or len(set(value)) < 16:
+    # Distinct-character count is only a weak proxy for entropy. A valid random
+    # 64-character hex secret can omit a few hex symbols, so don't reject it for
+    # missing the full alphabet.
+    if not value or len(value) < min_length or len(set(value)) < 12:
         return False
     lowered = value.lower()
     return not any(marker in lowered for marker in _KNOWN_PLACEHOLDER_PARTS)

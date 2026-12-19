@@ -499,6 +499,17 @@ class IngestionJob(TimestampMixin, Base):
 
     document: Mapped["Document"] = relationship(back_populates="ingestion_jobs")
 
+    @property
+    def progress_pct(self) -> int:
+        """Estimated completion at the current ingestion stage (not persisted)."""
+        if self.status == "completed" or self.stage == "done":
+            return 100
+        if self.status != "running":
+            return 0
+        return {"queued": 5, "pending": 5, "parsing": 25, "embedding": 75}.get(
+            self.stage, 10
+        )
+
 
 class User(TimestampMixin, Base):
     """Admin, faculty, or student account with academic affiliation."""

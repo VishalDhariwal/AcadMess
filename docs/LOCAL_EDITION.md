@@ -21,6 +21,8 @@ Python, PostgreSQL, Node.js, `uv`, and document-processing libraries are install
 
 The dashboard port is bound to localhost. PostgreSQL has no host port. Keep `.env.local` private; it contains the database and session secrets. The default `start` command does not start a tunnel.
 
+The launcher validates that both generated secrets are present exactly once in `.env.local`. Before starting the app, it brings up PostgreSQL and aligns the local database login password with that file using the database's local administrative connection. This also handles a password change against an existing data volume without deleting or recreating the volume. Run local Compose commands through the launcher; if invoking Compose manually, pass `--env-file .env.local` so interpolated database settings and container environment use the same values.
+
 ## Commands
 
 | macOS/Linux | Windows PowerShell | Action |
@@ -28,7 +30,8 @@ The dashboard port is bound to localhost. PostgreSQL has no host port. Keep `.en
 | `./start.sh start` | `./start.ps1 start` | Start/build services, warm the embedding model, and open the dashboard. |
 | `./start.sh stop` | `./start.ps1 stop` | Stop services and preserve data. |
 | `./start.sh status` | `./start.ps1 status` | Show Compose and web health. |
-| `./start.sh update` | `./start.ps1 update` | Rebuild images; app startup applies migrations. Back up first. |
+| `./start.sh update` | `./start.ps1 update` | Pull the latest Local Edition images and restart services; app startup applies migrations. Back up first. |
+| `./start.sh rebuild` | `./start.ps1 rebuild` | Build the app and worker images from this checkout, then restart them. The existing database and uploaded files are preserved. |
 | `./start.sh backup` | `./start.ps1 backup` | Export PostgreSQL and uploaded source files under `backups/`. |
 | `./start.sh reset` | `./start.ps1 reset` | Permanently delete the DB volume, files, cache, and local secrets after typed confirmation. |
 

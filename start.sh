@@ -9,13 +9,13 @@ DATA_DIR="$ROOT_DIR/local-data"
 BACKUP_DIR="$ROOT_DIR/backups"
 
 compose() {
-  docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
+  env -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
     -f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/docker-compose.local.yml" "$@"
 }
 
 compose_tunnel() {
   if [[ -f "$TUNNEL_ENV" ]]; then
-    docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
+    env -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
       --env-file "$TUNNEL_ENV" -f "$ROOT_DIR/docker-compose.yml" \
       -f "$ROOT_DIR/docker-compose.local.yml" "$@"
   else
@@ -23,7 +23,22 @@ compose_tunnel() {
   fi
 }
 
-secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+secret() {
+  local value unique_count
+  while :; do
+    value="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    unique_count="$(printf '%s' "$value" | fold -w1 | sort -u | wc -l | tr -d ' ')"
+    (( unique_count >= 12 )) && { printf '%s' "$value"; return; }
+  done
+}
+
+replace_env_value() {
+  local key="$1" value="$2" temp_file
+  temp_file="$(mktemp "$ENV_FILE.XXXXXX")"
+  awk -F= -v key="$key" -v value="$value" '$1 == key { print key "=" value; next } { print }' "$ENV_FILE" > "$temp_file"
+  chmod 600 "$temp_file"
+  mv -f "$temp_file" "$ENV_FILE"
+}
 
 local_env_value() {
   local key="$1" value
@@ -111,13 +126,52 @@ EOF
     echo "Generated local database and session secrets in .env.local"
   fi
   for key in POSTGRES_PASSWORD ACADMESS_SESSION_SECRET; do
-    value="$(sed -n "s/^${key}=//p" "$ENV_FILE")"
-    if [[ ${#value} -lt 32 ]]; then
-      echo "ERROR: $key is missing or too short in .env.local" >&2
+    count="$(awk -F= -v key="$key" '$1 == key { count++ } END { print count + 0 }' "$ENV_FILE")"
+    value="$(awk -F= -v key="$key" '$1 == key { sub(/\r$/, ""); value=substr($0, index($0, "=") + 1) } END { print value }' "$ENV_FILE")"
+    if [[ "$count" -ne 1 || ! "$value" =~ ^[a-f0-9]{64}$ ]]; then
+      echo "ERROR: $key must appear once as a 64-character generated hex secret in .env.local." >&2
       exit 1
+    fi
+    unique_count="$(printf '%s' "$value" | fold -w1 | sort -u | wc -l | tr -d ' ')"
+    if (( unique_count < 12 )); then
+      value="$(secret)"
+      replace_env_value "$key" "$value"
+      echo "Regenerated a low-diversity local $key without changing stored documents."
     fi
   done
   chmod 600 "$ENV_FILE"
+}
+
+sync_database_password() {
+  local db_user db_password postgres_health sql
+  db_user="$(sed -n 's/^POSTGRES_USER=//p' "$ENV_FILE" | tail -n 1 | tr -d '\r')"
+  db_password="$(sed -n 's/^POSTGRES_PASSWORD=//p' "$ENV_FILE" | tail -n 1 | tr -d '\r')"
+  [[ "$db_user" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
+    echo "ERROR: POSTGRES_USER must be a simple PostgreSQL role name." >&2
+    return 1
+  }
+  compose_tunnel up -d postgres libreoffice
+  echo "Waiting for the local PostgreSQL service..."
+  for _ in $(seq 1 60); do
+    postgres_health="$(docker inspect --format '{{.State.Health.Status}}' acadmess-local-postgres 2>/dev/null || true)"
+    [[ "$postgres_health" == healthy ]] && break
+    sleep 2
+  done
+  [[ "${postgres_health:-}" == healthy ]] || {
+    echo "ERROR: PostgreSQL did not become healthy; local data has not been changed." >&2
+    return 1
+  }
+  sql="ALTER ROLE \"$db_user\" WITH PASSWORD '$db_password';"
+  printf '%s\n' "$sql" | compose_tunnel exec -T postgres psql -v ON_ERROR_STOP=1 -U "$db_user" -d postgres >/dev/null || {
+    echo "ERROR: Could not synchronize the PostgreSQL login with .env.local. The database volume and uploaded files were preserved." >&2
+    echo "Check that POSTGRES_USER still names the original Local Edition database owner." >&2
+    return 1
+  }
+}
+
+start_services() {
+  sync_database_password
+  compose_tunnel up -d "$@"
 }
 
 open_browser() {
@@ -131,7 +185,7 @@ start_local() {
   docker compose version >/dev/null
   ensure_env
   mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache"
-  compose up -d
+  start_services
   echo "Waiting for Acadmess services to become healthy..."
   for _ in $(seq 1 120); do
     health="$(docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>/dev/null || true)"
@@ -181,8 +235,22 @@ backup_local() {
 update_local() {
   ensure_env
   compose_tunnel pull acadmess acadmess-worker libreoffice
-  compose_tunnel up -d
+  start_services
   echo "Local Edition images updated and services restarted. Database migrations run at app startup."
+}
+
+rebuild_local() {
+  ensure_env
+  mkdir -p "$DATA_DIR/storage" "$DATA_DIR/render_tmp" "$DATA_DIR/hf_cache"
+  start_services --build
+  for _ in $(seq 1 120); do
+    health="$(docker inspect --format '{{.State.Health.Status}}' acadmess-local-app 2>/dev/null || true)"
+    [[ "$health" == healthy ]] && { echo "Local source image rebuilt; Acadmess is ready at http://localhost:8000."; return; }
+    sleep 2
+  done
+  compose_tunnel ps
+  echo "Web service did not become healthy after rebuilding the local image." >&2
+  return 1
 }
 
 reset_local() {
@@ -317,6 +385,7 @@ case "$COMMAND" in
   stop) stop_local ;;
   status) status_local ;;
   update) update_local ;;
+  rebuild) rebuild_local ;;
   backup) backup_local ;;
   reset) reset_local ;;
   tunnel-start) tunnel_start ;;
@@ -331,7 +400,8 @@ Acadmess Local commands:
   ./start.sh start|up      Start services and open the dashboard
   ./start.sh stop          Stop services; keep all data
   ./start.sh status        Show service health and endpoints
-  ./start.sh update        Rebuild images and apply migrations
+  ./start.sh update        Pull latest Local Edition images
+  ./start.sh rebuild      Build the app and worker from this source tree
   ./start.sh backup        Export PostgreSQL and uploaded files
   ./start.sh reset         Delete everything after typed confirmation
   ./start.sh tunnel-start  Start the configured MCP-only tunnel (ngrok or Cloudflare)

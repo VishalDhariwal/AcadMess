@@ -111,7 +111,7 @@ def slide_inspector(
             status_alert_html = (
                 "<div class='card' style='border-color:#bfdbfe;background:#eff6ff;color:#1e40af;"
                 "margin-bottom:16px;padding:14px 18px;'>"
-                f"<strong>Processing in background:</strong> {esc(stage)} ({pct}%). "
+                f"<strong>Processing in background:</strong> {esc(stage)} (about {pct}%). "
                 "Refresh in a few seconds once complete."
                 "</div>"
             )

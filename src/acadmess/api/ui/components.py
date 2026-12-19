@@ -680,7 +680,7 @@ async function refreshBackgroundJobsBanner() {{
       const avgPct = Math.min(96, Math.round(totalPct / active.length));
       if (titleEl) titleEl.textContent = 'Processing ' + active.length + ' document(s) in background...';
       if (metaEl) {{
-        metaEl.textContent = active.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (' + (j.progress_pct || 0) + '%)').join(' · ');
+        metaEl.textContent = active.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (about ' + (j.progress_pct || 0) + '%)').join(' · ');
       }}
       if (fillEl) fillEl.style.width = avgPct + '%';
       if (!_bgJobsTimer) {{
