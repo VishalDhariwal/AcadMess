@@ -23,6 +23,7 @@ services:
 
   acadmess:
     image: ${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}
+    build: .
     profiles: []
     container_name: acadmess-local-app
     user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
@@ -62,9 +63,11 @@ services:
       - "127.0.0.1:${ACADMESS_HOST_PORT:-8000}:8080"
     volumes:
       - ./local-data:/app/data
+    networks: [backend, egress, mcp_edge]
 
   acadmess-worker:
     image: ${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}
+    build: .
     profiles: []
     container_name: acadmess-local-worker
     user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"

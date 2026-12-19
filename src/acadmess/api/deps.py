@@ -1,6 +1,7 @@
 """FastAPI dependency container and request helpers."""
 
 import hmac
+import threading
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -49,6 +50,8 @@ class ApiContainer:
     ingestion_worker: IngestionWorker | None = None
     embedding_provider: EmbeddingProvider | None = None
     retrieval_service: RetrievalService | None = None
+    _ingestion_services: dict[bool, IngestionService] = field(default_factory=dict, repr=False)
+    _ingestion_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def get_storage(self) -> StorageBackend:
         if self.storage is None:
@@ -58,7 +61,12 @@ class ApiContainer:
     def get_ingestion_service(self, *, with_embeddings: bool = True) -> IngestionService:
         if self.ingestion_service is not None:
             return self.ingestion_service
-        return build_ingestion_service(self.settings, with_embeddings=with_embeddings)
+        with self._ingestion_lock:
+            cached = self._ingestion_services.get(with_embeddings)
+            if cached is None:
+                cached = build_ingestion_service(self.settings, with_embeddings=with_embeddings)
+                self._ingestion_services[with_embeddings] = cached
+            return cached
 
     def get_ingestion_worker(self) -> IngestionWorker:
         if self.ingestion_worker is None:

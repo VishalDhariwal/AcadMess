@@ -162,6 +162,9 @@ class SensitiveRequestRateLimitMiddleware:
         if container is None:
             await self.app(scope, receive, send)
             return
+        if container.settings.deployment_mode == "local":
+            await self.app(scope, receive, send)
+            return
         rule = self._category(scope.get("method", ""), scope.get("path", ""), container.settings)
         if rule is None:
             await self.app(scope, receive, send)

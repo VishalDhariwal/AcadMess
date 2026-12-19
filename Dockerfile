@@ -26,6 +26,12 @@ COPY alembic ./alembic
 
 RUN uv pip install --no-cache --torch-backend cpu .
 
+# RapidOCR downloads detector/recognizer weights beside its installed package.
+# Keep that directory writable by the unprivileged runtime user.
+RUN mkdir -p /usr/local/lib/python3.11/site-packages/rapidocr/models \
+    && chown -R 10001:10001 /usr/local/lib/python3.11/site-packages/rapidocr \
+    && chmod -R a+rwX /usr/local/lib/python3.11/site-packages/rapidocr/models
+
 RUN groupadd --system --gid 10001 acadmess \
     && useradd --system --uid 10001 --gid acadmess --home-dir /home/acadmess \
         --create-home --shell /usr/sbin/nologin acadmess \

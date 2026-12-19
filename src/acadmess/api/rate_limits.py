@@ -83,6 +83,8 @@ def consume_rate_limit(
 def enforce_account_limit(request: Request, category: str, account_key: str) -> None:
     """Consume an account-keyed shared bucket after request fields have been parsed."""
     settings = request.app.state.container.settings
+    if settings.deployment_mode == "local":
+        return
     if category == "auth":
         limit = settings.auth_rate_limit_per_account
     elif category == "discovery":

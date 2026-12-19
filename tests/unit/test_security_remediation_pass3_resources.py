@@ -172,3 +172,52 @@ def test_sensitive_auth_account_limit_returns_429_with_retry_after(tmp_path) -> 
     assert exc.value.status_code == 429
     assert int(exc.value.headers["Retry-After"]) > 0
     engine.dispose()
+
+
+def test_sensitive_middleware_bypasses_local_but_enforces_hosted_ip_limit(tmp_path) -> None:
+    for mode, expected_statuses in (("local", [200, 200]), ("hosted", [200, 429])):
+        mode_dir = tmp_path / mode
+        mode_dir.mkdir()
+        provider, engine = _sqlite_rate_store(mode_dir)
+        container = SimpleNamespace(
+            settings=SimpleNamespace(
+                deployment_mode=mode,
+                auth_rate_limit_per_ip=1,
+                trusted_proxy_ips=[],
+                rate_limit_window_seconds=60,
+            ),
+            session_provider=provider,
+        )
+        app = Starlette(
+            routes=[
+                Route("/login", lambda request: PlainTextResponse("ok"), methods=["POST"])
+            ]
+        )
+        app.state.container = container
+        app.add_middleware(SensitiveRequestRateLimitMiddleware)
+        with TestClient(app) as client:
+            statuses = [client.post("/login").status_code for _ in range(2)]
+        assert statuses == expected_statuses
+        engine.dispose()
+
+
+def test_enforce_account_limit_bypasses_local_mode(tmp_path) -> None:
+    provider, engine = _sqlite_rate_store(tmp_path)
+    container = SimpleNamespace(
+        settings=SimpleNamespace(
+            deployment_mode="local",
+            auth_rate_limit_per_account=1,
+            rate_limit_window_seconds=60,
+        ),
+        session_provider=provider,
+    )
+    app = Starlette()
+    app.state.container = container
+    request = Request(
+        {"type": "http", "app": app, "headers": [], "method": "POST", "path": "/login"}
+    )
+    enforce_account_limit(request, "auth", "user@example.test")
+    enforce_account_limit(request, "auth", "user@example.test")
+    with provider() as session:
+        assert session.query(RateLimitBucket).count() == 0
+    engine.dispose()
