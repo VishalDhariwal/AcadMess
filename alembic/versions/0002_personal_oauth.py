@@ -1,6 +1,6 @@
 """Personal workspace, document versioning, OAuth 2.1, and rate-limit schema.
 
-Revision ID: 0002_personal_workspace_and_oauth
+Revision ID: 0002_personal_oauth
 Revises: 0001_initial_schema
 Create Date: 2026-12-22
 """
@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0002_personal_workspace_and_oauth"
+revision: str = "0002_personal_oauth"
 down_revision: str | Sequence[str] | None = "0001_initial_schema"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
