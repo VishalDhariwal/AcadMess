@@ -60,12 +60,10 @@ def subject_detail_page(
     scoped_snap = PortalSnapshot(
         subjects=snap.subjects,
         units=units,
-        offerings=snap.offerings,
         docs=subj_docs,
         quota=snap.quota,
         units_by_subj=snap.units_by_subj,
         docs_by_subj=snap.docs_by_subj,
-        offerings_by_subj=snap.offerings_by_subj,
         subject_options_html=snap.subject_options_html,
         units_map=snap.units_map,
         doc_versions=snap.doc_versions,
@@ -73,12 +71,7 @@ def subject_detail_page(
         uni_readonly=snap.uni_readonly,
     )
 
-    offs = snap.offerings_by_subj.get(subj.id, [])
-    sem_pills = "".join(
-        f'<span class="badge type">{esc(o.program)} Sem {o.semester} '
-        f'({"Elective" if o.is_elective else "Core"})</span>'
-        for o in offs
-    )
+    sem_pills = ""
 
     actions: list[str] = []
     if (

@@ -214,4 +214,8 @@ def file_ext_badge(filename: str) -> str:
         return '<span class="file-badge file-pptx">PPT</span>'
     if lower.endswith(".docx"):
         return '<span class="file-badge file-docx">DOC</span>'
+    if lower.endswith(".ipynb"):
+        return '<span class="file-badge file-ipynb">NB</span>'
+    if lower.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        return '<span class="file-badge file-img">IMG</span>'
     return '<span class="file-badge file-pdf">PDF</span>'

@@ -12,7 +12,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from acadmess.auth.policy import AccessDeniedError
 from acadmess.auth.scope import AccessScope
-from acadmess.db.models import CourseUnit, Document, Page, VisualAsset
+from acadmess.db.models import (
+    CourseUnit,
+    Document,
+    Page,
+    QuickDocument,
+    QuickPage,
+    VisualAsset,
+)
 from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.models import PageContext
 from acadmess.retrieval.search import RetrievalService
@@ -143,7 +150,20 @@ class AcademicToolHandler:
                     )
                 ).all()
             )
-            return {
+            quick_stmt = select(func.count(QuickDocument.id)).where(
+                QuickDocument.ingestion_status == "ready"
+            )
+            if active_scope.workspace_ids is not None:
+                if active_scope.workspace_ids:
+                    quick_stmt = quick_stmt.where(
+                        QuickDocument.workspace_id.in_(active_scope.workspace_ids)
+                    )
+                else:
+                    quick_stmt = quick_stmt.where(QuickDocument.id.is_(None))
+            if not active_scope.include_unpublished:
+                quick_stmt = quick_stmt.where(QuickDocument.is_published.is_(True))
+            quick_count = int(session.scalar(quick_stmt) or 0)
+            result: dict[str, Any] = {
                 "subjects": [
                     {
                         "subject_id": str(s.id),
@@ -162,8 +182,15 @@ class AcademicToolHandler:
                         "document_count": int(doc_counts.get(s.id, 0)),
                     }
                     for s in subjects
-                ]
+                ],
+                "quick_document_count": quick_count,
             }
+            if quick_count > 0:
+                result["hint"] = (
+                    f"{quick_count} standalone document(s) available in Quick Upload. "
+                    "Call list_quick_documents() and read_quick_document() to read them."
+                )
+            return result
 
     def get_course_outline(
         self, *, subject: str, scope: AccessScope | None = None
@@ -178,6 +205,66 @@ class AcademicToolHandler:
                 scope=active_scope,
             )
             return outline.model_dump(mode="json")
+
+    def _find_matching_quick_docs(
+        self,
+        session: Session,
+        *,
+        query: str,
+        scope: AccessScope,
+        images_only: bool = False,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Lightweight keyword match over QuickDocument/QuickPage (no vector RAG)."""
+        stmt = (
+            select(QuickDocument)
+            .options(selectinload(QuickDocument.pages))
+            .where(QuickDocument.ingestion_status == "ready")
+            .order_by(QuickDocument.created_at.desc())
+        )
+        if scope.workspace_ids is not None:
+            if not scope.workspace_ids:
+                return []
+            stmt = stmt.where(QuickDocument.workspace_id.in_(scope.workspace_ids))
+        if not scope.include_unpublished:
+            stmt = stmt.where(QuickDocument.is_published.is_(True))
+
+        docs = list(session.scalars(stmt).all())
+        terms = [t.strip().lower() for t in query.split() if len(t.strip()) >= 2]
+        matches: list[tuple[int, dict[str, Any]]] = []
+        for d in docs:
+            pages = sorted(d.pages, key=lambda p: p.page_number)
+            if images_only and not any(p.rendered_image_key is not None for p in pages):
+                continue
+            title_blob = f"{d.title} {d.source_filename}".lower()
+            title_score = sum(3 for t in terms if t in title_blob)
+            matching_pages: list[int] = []
+            for p in pages:
+                if images_only and p.rendered_image_key is None:
+                    continue
+                p_blob = f"{p.label or ''} {p.clean_markdown or p.raw_text}".lower()
+                if terms and any(t in p_blob for t in terms):
+                    matching_pages.append(p.page_number)
+            score = title_score + len(matching_pages)
+            if score > 0 or not terms:
+                matches.append(
+                    (
+                        score,
+                        {
+                            "document_id": str(d.id),
+                            "title": d.title,
+                            "source_filename": d.source_filename,
+                            "file_type": d.file_ext.lstrip("."),
+                            "total_pages": d.total_pages,
+                            "matching_pages": matching_pages[:6],
+                            "image_pages": [
+                                p.page_number for p in pages if p.rendered_image_key is not None
+                            ][:6],
+                        },
+                    )
+                )
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return [item[1] for item in matches[:limit]]
 
     def search_course_materials(
         self,
@@ -205,7 +292,21 @@ class AcademicToolHandler:
                 limit=clamped_limit,
                 scope=active_scope,
             )
-            return resp.model_dump(mode="json")
+            payload = resp.model_dump(mode="json")
+            if subject is None:
+                quick_matches = self._find_matching_quick_docs(
+                    session, query=query, scope=active_scope
+                )
+                if quick_matches:
+                    payload["quick_documents"] = quick_matches
+                    if not payload.get("hits"):
+                        payload["guidance"] = (
+                            "No course subject hits matched, but matching Quick Upload "
+                            "document(s) were found. Call read_quick_document(document_id=...) "
+                            "or get_quick_document_image(document_id=..., page_number=...) "
+                            "to inspect them."
+                        )
+            return payload
 
     def search_visual_assets(
         self,
@@ -229,7 +330,14 @@ class AcademicToolHandler:
                 limit=clamped_limit,
                 scope=active_scope,
             )
-            return resp.model_dump(mode="json")
+            payload = resp.model_dump(mode="json")
+            if subject is None:
+                quick_visuals = self._find_matching_quick_docs(
+                    session, query=query, scope=active_scope, images_only=True
+                )
+                if quick_visuals:
+                    payload["quick_document_images"] = quick_visuals
+            return payload
 
     def get_slide_content(
         self,
@@ -349,6 +457,171 @@ class AcademicToolHandler:
                     "page_number": page.page_number,
                     "slide_title": page.slide_title,
                 }
+
+        raw_bytes = self.storage.read_bytes(storage_key)
+        ext = storage_key.rsplit(".", 1)[-1] if "." in storage_key else "png"
+        out_bytes, mime_type = _convert_image_bytes(raw_bytes, ext, output_format)
+        return meta, out_bytes, mime_type
+
+    def list_quick_documents(self, *, scope: AccessScope | None = None) -> dict[str, Any]:
+        """List standalone Quick Upload documents (no-RAG direct read)."""
+        active_scope = self._active_scope(scope)
+        with self.session_provider() as session:
+            stmt = (
+                select(QuickDocument)
+                .where(QuickDocument.ingestion_status == "ready")
+                .order_by(QuickDocument.created_at.desc())
+            )
+            if active_scope.workspace_ids is not None:
+                if not active_scope.workspace_ids:
+                    return {"quick_documents": []}
+                stmt = stmt.where(QuickDocument.workspace_id.in_(active_scope.workspace_ids))
+            if not active_scope.include_unpublished:
+                stmt = stmt.where(QuickDocument.is_published.is_(True))
+            docs = list(session.scalars(stmt).all())
+            return {
+                "quick_documents": [
+                    {
+                        "document_id": str(d.id),
+                        "title": d.title,
+                        "source_filename": d.source_filename,
+                        "file_type": d.file_ext.lstrip("."),
+                        "total_pages": d.total_pages,
+                        "created_at": d.created_at.isoformat() if d.created_at else None,
+                    }
+                    for d in docs
+                ]
+            }
+
+    def read_quick_document(
+        self,
+        *,
+        document_id: str,
+        start_page: int = 1,
+        end_page: int | None = None,
+        query: str | None = None,
+        scope: AccessScope | None = None,
+    ) -> dict[str, Any]:
+        """Read extracted pages/sections of a Quick Upload document directly without vector RAG."""
+        active_scope = self._active_scope(scope)
+        doc_uuid = uuid.UUID(document_id)
+        with self.session_provider() as session:
+            doc = session.scalar(
+                select(QuickDocument)
+                .options(selectinload(QuickDocument.pages))
+                .where(QuickDocument.id == doc_uuid)
+            )
+            if doc is None:
+                raise ValueError(f"Quick document {document_id} not found.")
+            if (
+                active_scope.workspace_ids is not None
+                and doc.workspace_id not in active_scope.workspace_ids
+            ):
+                raise AccessDeniedError("Access denied to quick document.")
+            if not active_scope.include_unpublished and not doc.is_published:
+                raise AccessDeniedError("Quick document is not published.")
+
+            pages = sorted(doc.pages, key=lambda p: p.page_number)
+            q_norm = (query or "").strip().lower()
+            if q_norm:
+                matched = [
+                    p
+                    for p in pages
+                    if q_norm in (p.clean_markdown or p.raw_text or "").lower()
+                    or q_norm in (p.label or "").lower()
+                ]
+                return {
+                    "document_id": str(doc.id),
+                    "title": doc.title,
+                    "file_type": doc.file_ext.lstrip("."),
+                    "total_pages": doc.total_pages,
+                    "query": query,
+                    "pages": [
+                        {
+                            "page_number": p.page_number,
+                            "label": p.label,
+                            "clean_markdown": p.clean_markdown or p.raw_text,
+                            "has_image": p.rendered_image_key is not None,
+                        }
+                        for p in matched[:12]
+                    ],
+                }
+
+            start = max(1, start_page)
+            stop = end_page if end_page is not None and end_page >= start else doc.total_pages
+            selected: list[dict[str, Any]] = []
+            char_budget = 16000
+            used_chars = 0
+            next_page: int | None = None
+            for p in pages:
+                if p.page_number < start or p.page_number > stop:
+                    continue
+                content = p.clean_markdown or p.raw_text or ""
+                if selected and used_chars + len(content) > char_budget:
+                    next_page = p.page_number
+                    break
+                selected.append(
+                    {
+                        "page_number": p.page_number,
+                        "label": p.label,
+                        "clean_markdown": content,
+                        "has_image": p.rendered_image_key is not None,
+                    }
+                )
+                used_chars += len(content)
+
+            return {
+                "document_id": str(doc.id),
+                "title": doc.title,
+                "file_type": doc.file_ext.lstrip("."),
+                "total_pages": doc.total_pages,
+                "next_page": next_page,
+                "pages": selected,
+            }
+
+    def get_quick_document_image(
+        self,
+        *,
+        document_id: str,
+        page_number: int = 1,
+        output_format: Literal["png", "webp"] = "webp",
+        scope: AccessScope | None = None,
+    ) -> tuple[dict[str, Any], bytes, str]:
+        """Return a rendered page, notebook plot, or standalone image from a Quick Upload."""
+        active_scope = self._active_scope(scope)
+        doc_uuid = uuid.UUID(document_id)
+        with self.session_provider() as session:
+            doc = session.scalar(
+                select(QuickDocument).where(QuickDocument.id == doc_uuid)
+            )
+            if doc is None:
+                raise ValueError(f"Quick document {document_id} not found.")
+            if (
+                active_scope.workspace_ids is not None
+                and doc.workspace_id not in active_scope.workspace_ids
+            ):
+                raise AccessDeniedError("Access denied to quick document.")
+            if not active_scope.include_unpublished and not doc.is_published:
+                raise AccessDeniedError("Quick document is not published.")
+
+            page = session.scalar(
+                select(QuickPage).where(
+                    QuickPage.quick_document_id == doc.id,
+                    QuickPage.page_number == page_number,
+                )
+            )
+            if page is None or not page.rendered_image_key:
+                raise ValueError(
+                    f"Quick document {document_id} page {page_number} has no stored image."
+                )
+            storage_key = page.rendered_image_key
+            meta = {
+                "kind": "quick_document_image",
+                "document_id": str(doc.id),
+                "title": doc.title,
+                "page_number": page.page_number,
+                "label": page.label,
+            }
 
         raw_bytes = self.storage.read_bytes(storage_key)
         ext = storage_key.rsplit(".", 1)[-1] if "." in storage_key else "png"

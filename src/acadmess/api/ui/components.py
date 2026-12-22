@@ -12,6 +12,7 @@ from acadmess.api.ui.icons import (
     icon_database,
     icon_link,
     icon_search,
+    icon_sparkles,
     icon_upload,
 )
 from acadmess.api.ui.security import json_for_html_script
@@ -44,6 +45,7 @@ def render_topbar(
     nav_html = "".join(
         [
             _nav_link("/app", icon_book(16), "Library", "library", library_active),
+            _nav_link("/ui/quick", icon_sparkles(16), "Quick Upload", "quick", library_active),
             _nav_link("/ui/connect", icon_link(16), "Connect AI", "connect", library_active),
         ]
     )
@@ -95,10 +97,10 @@ def render_modals(
     {no_subj_banner}
     <form id="modal-upload-form">
       <div class="dropzone" id="upload-dropzone">
-        <input type="file" id="modal-upload-file" name="file" accept=".pdf,.pptx,.docx" multiple />
+        <input type="file" id="modal-upload-file" name="file" accept=".pdf,.pptx,.docx,.ipynb,.png,.jpg,.jpeg,.webp" multiple />
         <div style="color:var(--accent);margin-bottom:6px;">{icon_upload(24)}</div>
         <div style="font-weight:700;font-size:0.94rem;" id="dropzone-file-label">
-          Drop PDF, PPTX, or DOCX files here, or click to browse
+          Drop PDF, PPTX, DOCX, .ipynb, or Image files here, or click to browse
         </div>
         <div style="font-size:0.8rem;color:var(--muted);margin-top:4px;">
           Select multiple files to queue them automatically in the background
@@ -117,10 +119,21 @@ def render_modals(
           </select>
         </div>
         <div>
-          <label class="form-label">Course Unit (optional)</label>
+          <label class="form-label">Course Unit (optional)
+            <button type="button" class="text-action" style="font-size:0.78rem;margin-left:6px;"
+              onclick="toggleInlineNewUnit()">+ New</button>
+          </label>
           <select class="form-select" id="modal-upload-unit" name="unit_order">
             <option value="">(No Unit)</option>
           </select>
+          <div id="modal-new-unit-wrap" style="display:none;margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-subtle);">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input class="form-input" id="inline-unit-order" type="number" min="1" value="1" style="width:72px;" title="Unit number" />
+              <input class="form-input" id="inline-unit-title" type="text" placeholder="Unit title (e.g. Neural Networks)" style="flex:1;" />
+              <button type="button" class="btn btn-primary btn-sm" id="inline-unit-save-btn" onclick="createInlineUnit()">Add</button>
+            </div>
+            <div id="inline-unit-status" class="status-msg" style="margin:4px 0 0;font-size:0.76rem;"></div>
+          </div>
         </div>
       </div>
 
@@ -154,6 +167,11 @@ def render_modals(
           <span class="opt-pill-tip">Extracts complex layouts, tables, diagrams, and equations (slower).</span>
         </label>
         <label class="opt-pill">
+          <input class="opt-pill-input" type="checkbox" name="include_outputs" id="modal-upload-include-outputs" checked />
+          <span class="opt-pill-btn">Include outputs</span>
+          <span class="opt-pill-tip">For .ipynb notebooks: extract cell outputs, tables, and plots.</span>
+        </label>
+        <label class="opt-pill">
           <input class="opt-pill-input" type="checkbox" id="toggle-new-version" />
           <span class="opt-pill-btn">New version</span>
           <span class="opt-pill-tip">Upload as a new draft version of an existing document.</span>
@@ -168,6 +186,7 @@ def render_modals(
 
       <div style="margin-top:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <button type="submit" class="btn btn-primary" id="modal-upload-submit">Upload &amp; Process</button>
+        <button type="button" class="btn btn-outline btn-quiet-danger" id="modal-upload-abort" style="display:none;" onclick="cancelActiveUpload()">Cancel Upload</button>
         <button type="button" class="btn btn-outline" id="modal-upload-cancel" onclick="closeModal('upload-modal')">Cancel</button>
         <button type="button" class="btn btn-outline" id="modal-upload-refresh" style="display:none;" onclick="location.reload()">Refresh Page</button>
         <span id="modal-upload-status" class="status-msg"></span>
@@ -499,6 +518,70 @@ async function loadRecentJobs() {{
   body.replaceChildren(fragment);
 }}
 
+function toggleInlineNewUnit() {{
+  const wrap = document.getElementById('modal-new-unit-wrap');
+  if (!wrap) return;
+  const open = wrap.style.display === 'none';
+  wrap.style.display = open ? 'block' : 'none';
+  if (open) {{
+    const sel = document.getElementById('modal-upload-subject');
+    const opt = sel?.selectedOptions[0];
+    const key = opt ? (opt.dataset.uni + '::' + opt.value) : '';
+    const existing = UNITS_BY_SUBJ[key] || [];
+    const orderInp = document.getElementById('inline-unit-order');
+    if (orderInp) orderInp.value = String(existing.length + 1);
+    document.getElementById('inline-unit-title')?.focus();
+  }}
+}}
+
+async function createInlineUnit() {{
+  const sel = document.getElementById('modal-upload-subject');
+  const opt = sel?.selectedOptions[0];
+  const st = document.getElementById('inline-unit-status');
+  const titleInp = document.getElementById('inline-unit-title');
+  const orderInp = document.getElementById('inline-unit-order');
+  const btn = document.getElementById('inline-unit-save-btn');
+  if (!opt || !opt.value) {{
+    if (st) {{ st.classList.add('err'); st.textContent = 'Select a subject first.'; }}
+    return;
+  }}
+  const title = (titleInp?.value || '').trim();
+  const unitOrder = Number(orderInp?.value || 1);
+  if (!title) {{
+    if (st) {{ st.classList.add('err'); st.textContent = 'Enter a unit title.'; }}
+    return;
+  }}
+  if (btn) btn.disabled = true;
+  if (st) {{ st.classList.remove('err'); st.textContent = 'Saving...'; }}
+  try {{
+    const url = '/api/subjects/' + encodeURIComponent(opt.value)
+      + '/units?university=' + encodeURIComponent(opt.dataset.uni || 'Default');
+    const res = await fetch(url, {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{ unit_order: unitOrder, title }}),
+    }});
+    if (!res.ok) {{
+      if (st) {{ st.classList.add('err'); st.textContent = await res.text(); }}
+      return;
+    }}
+    const created = await res.json();
+    const key = (opt.dataset.uni || 'Default') + '::' + opt.value;
+    UNITS_BY_SUBJ[key] = UNITS_BY_SUBJ[key] || [];
+    UNITS_BY_SUBJ[key].push({{ unit_order: created.unit_order ?? unitOrder, title: created.title ?? title }});
+    syncModalUploadPickers();
+    const unitSel = document.getElementById('modal-upload-unit');
+    if (unitSel) unitSel.value = String(created.unit_order ?? unitOrder);
+    if (titleInp) titleInp.value = '';
+    if (st) st.textContent = '';
+    document.getElementById('modal-new-unit-wrap').style.display = 'none';
+  }} catch (err) {{
+    if (st) {{ st.classList.add('err'); st.textContent = 'Could not create unit.'; }}
+  }} finally {{
+    if (btn) btn.disabled = false;
+  }}
+}}
+
 function syncModalUploadPickers() {{
   const sel = document.getElementById('modal-upload-subject');
   if (!sel) return;
@@ -614,7 +697,7 @@ if (dropzone && fileInput) {{
       const dt = new DataTransfer();
       let skipped = 0;
       for (const f of e.dataTransfer.files) {{
-        if (/\\.(pdf|pptx|docx)$/i.test(f.name)) dt.items.add(f);
+        if (/\\.(pdf|pptx|docx|ipynb|png|jpe?g|webp)$/i.test(f.name)) dt.items.add(f);
         else skipped += 1;
       }}
       if (dt.files.length) {{
@@ -629,8 +712,28 @@ if (dropzone && fileInput) {{
   }});
 }}
 
+let _modalUploadCtrl = null;
+let _modalUploadCancelled = false;
+
+function cancelActiveUpload() {{
+  _modalUploadCancelled = true;
+  if (_modalUploadCtrl) {{
+    _modalUploadCtrl.abort();
+    _modalUploadCtrl = null;
+  }}
+  const st = document.getElementById('modal-upload-status');
+  const submitBtn = document.getElementById('modal-upload-submit');
+  const abortBtn = document.getElementById('modal-upload-abort');
+  const cancelBtn = document.getElementById('modal-upload-cancel');
+  if (st) {{ st.classList.add('err'); st.textContent = 'Upload cancelled.'; }}
+  if (submitBtn) submitBtn.disabled = false;
+  if (abortBtn) abortBtn.style.display = 'none';
+  if (cancelBtn) cancelBtn.textContent = 'Close';
+}}
+
 async function pollIngestionJob(jobId, statusEl, onDone, onFail) {{
   for (let i = 0; i < 300; i++) {{
+    if (_modalUploadCancelled) return;
     const r = await fetch('/api/jobs/' + jobId);
     if (!r.ok) {{
       statusEl.classList.add('err');
@@ -662,6 +765,7 @@ if (modalUploadForm) {{
     const submitBtn = document.getElementById('modal-upload-submit');
     const cancelBtn = document.getElementById('modal-upload-cancel');
     const refreshBtn = document.getElementById('modal-upload-refresh');
+    const abortBtn = document.getElementById('modal-upload-abort');
     const files = Array.from(fileInput?.files || []);
     if (!files.length) {{
       st.classList.add('err');
@@ -674,9 +778,12 @@ if (modalUploadForm) {{
       st.textContent = 'New version upload accepts 1 file at a time.';
       return;
     }}
+    _modalUploadCancelled = false;
+    _modalUploadCtrl = new AbortController();
     st.classList.remove('err');
     if (refreshBtn) refreshBtn.style.display = 'none';
     if (submitBtn) submitBtn.disabled = true;
+    if (abortBtn) abortBtn.style.display = 'inline-flex';
     if (cancelBtn) cancelBtn.textContent = 'Run in Background';
     renderSelectedQueuePreview(files);
     const dot = document.getElementById('jobs-notif-dot');
@@ -705,6 +812,7 @@ if (modalUploadForm) {{
       fd.set('parse_images', textOnly ? 'false' : 'true');
       fd.set('render_pages', textOnly ? 'false' : 'true');
       fd.set('deep_extraction', baseFd.has('deep_extraction') ? 'true' : 'false');
+      fd.set('include_outputs', baseFd.has('include_outputs') ? 'true' : 'false');
       if (uniVal) fd.set('university', uniVal);
       if (baseFd.get('unit_order')) fd.set('unit_order', baseFd.get('unit_order'));
       if (isVer && baseFd.get('parent_document_id')) {{
@@ -714,7 +822,21 @@ if (modalUploadForm) {{
         fd.set('is_published', baseFd.has('is_published') ? 'true' : 'false');
       }}
 
-      const res = await fetch('/api/documents/upload', {{ method: 'POST', body: fd }});
+      let res;
+      try {{
+        res = await fetch('/api/documents/upload', {{
+          method: 'POST',
+          body: fd,
+          signal: _modalUploadCtrl?.signal,
+        }});
+      }} catch (err) {{
+        if (err && err.name === 'AbortError') {{
+          if (rowStatus) {{ rowStatus.classList.add('err'); rowStatus.textContent = 'Cancelled'; }}
+          break;
+        }}
+        throw err;
+      }}
+      if (_modalUploadCancelled) break;
       if (res.status === 202) {{
         const job = await res.json();
         if (rowStatus) rowStatus.textContent = 'queued...';
@@ -748,6 +870,10 @@ if (modalUploadForm) {{
       }}
     }}
 
+    if (_modalUploadCancelled) {{
+      if (abortBtn) abortBtn.style.display = 'none';
+      return;
+    }}
     if (pollTasks.length) {{
       st.textContent = 'Processing ' + pollTasks.length + ' queued document(s) in background...';
       const results = await Promise.all(pollTasks);
@@ -767,6 +893,7 @@ if (modalUploadForm) {{
       st.textContent = 'Upload failed.';
     }}
     if (submitBtn) submitBtn.disabled = false;
+    if (abortBtn) abortBtn.style.display = 'none';
     if (cancelBtn) cancelBtn.textContent = 'Close';
   }});
 }}

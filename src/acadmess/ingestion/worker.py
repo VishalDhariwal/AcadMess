@@ -45,6 +45,7 @@ class QueuedIngestionTask:
     render_pages: bool = True
     parse_images: bool = True
     deep_extraction: bool = False
+    include_outputs: bool = True
     embed: bool = True
     force: bool = True
     quota_reserved: bool = False
@@ -71,6 +72,7 @@ class QueuedIngestionTask:
             "render_pages": self.render_pages,
             "parse_images": self.parse_images,
             "deep_extraction": self.deep_extraction,
+            "include_outputs": self.include_outputs,
             "embed": self.embed,
             "force": self.force,
             "quota_reserved": self.quota_reserved,
@@ -106,6 +108,7 @@ class QueuedIngestionTask:
             render_pages=bool(value.get("render_pages", True)),
             parse_images=bool(value.get("parse_images", True)),
             deep_extraction=bool(value.get("deep_extraction", False)),
+            include_outputs=bool(value.get("include_outputs", True)),
             embed=bool(value.get("embed", True)),
             force=bool(value.get("force", True)),
             quota_reserved=bool(value.get("quota_reserved", False)),
@@ -307,6 +310,7 @@ class IngestionWorker:
                         render_pages=task.render_pages and task.parse_images,
                         parse_images=task.parse_images,
                         deep_extraction=task.deep_extraction,
+                        include_outputs=task.include_outputs,
                         embed=task.embed,
                         force=task.force,
                     )

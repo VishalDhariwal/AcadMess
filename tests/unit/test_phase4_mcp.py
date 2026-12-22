@@ -249,6 +249,9 @@ async def test_mcp_server_lists_all_read_only_tools_and_resources(tmp_path: Path
         "get_slide_content",
         "get_slide_image",
         "get_related_slides",
+        "list_quick_documents",
+        "read_quick_document",
+        "get_quick_document_image",
     }
 
     resources = await mcp.list_resources()

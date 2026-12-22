@@ -21,10 +21,11 @@ jobs:
         run: |
           mkdir -p dist
           zip -r dist/acadmess-local.zip \
+            README.md \
             start.sh \
             start.ps1 \
+            start.cmd \
             docker-compose.yml \
-            docker-compose.local.yml \
             docker/postgres/init.sql \
             docker/local/nginx.conf \
             docker/local/mcp-gateway.conf \

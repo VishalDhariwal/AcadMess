@@ -45,7 +45,6 @@ def _render_navbar(_is_authenticated: bool = False) -> str:
     )
     actions = f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
     return f"""
-<div class="lp-page-progress" aria-hidden="true"><span id="lp-page-progress"></span></div>
 <header class="lp-header" id="lp-header">
   <nav class="lp-nav lp-wrap" aria-label="Main navigation">
     <a class="lp-brand" href="/" aria-label="Acadmess home">
@@ -275,11 +274,13 @@ def _render_capabilities() -> str:
     items = (
         (
             "Document Intelligence",
-            "Turn PDFs, slides, and notes into structured course material.",
+            "Turn PDFs, slides, notebooks, and images into structured course material.",
             """<div class="lp-cap-doc-flow"><div class="lp-cap-file-stack">
               <span class="lp-cap-file pdf">PDF <small>Lecture 04</small></span>
               <span class="lp-cap-file ppt">PPT <small>Week 4 slides</small></span>
               <span class="lp-cap-file doc">DOC <small>Speaker notes</small></span>
+              <span class="lp-cap-file nb">NB <small>Jupyter notebook</small></span>
+              <span class="lp-cap-file img">IMG <small>Diagram / notes</small></span>
             </div><span class="lp-cap-flow-arrow" aria-hidden="true">→</span>
             <div class="lp-cap-structured"><span class="lp-cap-demo-label">COURSE CONTENT</span>
               <strong>Process Management</strong><span class="lp-cap-demo-line long"></span>
@@ -370,10 +371,18 @@ def _render_for_whom() -> str:
         <article class="lp-audience-card" data-reveal="from-left"><span class="lp-cap-icon">{icon_book()}</span>
           <h3>Your Personal Study Library</h3>
           <p>Everything stays in your local installation, structured by subject and lecture unit.</p>
-          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private local library &amp; search index</span></li>
-            <li>{icon_check_circle(16)}<span>Upload PDFs, PowerPoints, and Word documents</span></li>
+          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private local library &amp; hybrid search index</span></li>
+            <li>{icon_check_circle(16)}<span>Upload PDFs, PowerPoints, Word docs, .ipynb, and images</span></li>
             <li>{icon_check_circle(16)}<span>Connect ChatGPT or Claude via MCP</span></li></ul>
-          <a class="lp-button" href="/app">Get Started {icon_arrow_right()}</a>
+          <a class="lp-button" href="/app">Open Library {icon_arrow_right()}</a>
+        </article>
+        <article class="lp-audience-card" data-reveal="from-right"><span class="lp-cap-icon">{icon_sparkles()}</span>
+          <h3>Quick Upload (No Setup)</h3>
+          <p>Drop a single research paper, report, Jupyter notebook, or image and ask questions right away.</p>
+          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Upload &rarr; Process &rarr; Ask questions in seconds</span></li>
+            <li>{icon_check_circle(16)}<span>No subjects, no vector store, no setup required</span></li>
+            <li>{icon_check_circle(16)}<span>Direct-read &amp; visual inspection in ChatGPT or Claude</span></li></ul>
+          <a class="lp-button" href="/ui/quick">Try Quick Upload {icon_arrow_right()}</a>
         </article>
       </div>
     </div>
@@ -403,23 +412,37 @@ def _render_about() -> str:
 def _render_contribute_and_contact() -> str:
     return f"""
   <section class="lp-section" id="contribute" aria-labelledby="contribute-title">
-    <div class="lp-wrap lp-split-grid">
-      <article class="lp-open-card" data-reveal="from-left"><span class="lp-kicker">Open source</span>
-        <h2 id="contribute-title">Help make Acadmess better.</h2>
-        <p>Found a bug or have an idea to improve Acadmess? Open an issue on GitHub. Contributions and feedback are welcome.</p>
-        <div class="lp-action-links">
-          <a class="lp-action-link" href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer">{icon_github(16)} View GitHub Repository</a>
-          <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_message_square(16)} Report a Bug</a>
-          <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_sparkles(16)} Request a Feature</a>
-          <a class="lp-action-link" href="{GITHUB_CONTRIBUTING}" target="_blank" rel="noopener noreferrer">{icon_book(16)} Contributing Guide</a>
+    <div class="lp-wrap">
+      <div class="lp-split-grid">
+        <article class="lp-open-card" data-reveal="from-left"><span class="lp-kicker">Open source</span>
+          <h2 id="contribute-title">Help make Acadmess better.</h2>
+          <p>Found a bug or have an idea to improve Acadmess? Open an issue on GitHub. Contributions and feedback are welcome.</p>
+          <div class="lp-action-links">
+            <a class="lp-action-link" href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer">{icon_github(16)} View GitHub Repository</a>
+            <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_message_square(16)} Report a Bug</a>
+            <a class="lp-action-link" href="{GITHUB_NEW_ISSUE}" target="_blank" rel="noopener noreferrer">{icon_sparkles(16)} Request a Feature</a>
+            <a class="lp-action-link" href="{GITHUB_CONTRIBUTING}" target="_blank" rel="noopener noreferrer">{icon_book(16)} Contributing Guide</a>
+          </div>
+        </article>
+        <article class="lp-contact-card" data-reveal="from-right"><span class="lp-kicker">Community</span>
+          <h2>Questions or feature ideas?</h2>
+          <p>Explore the roadmap, open a discussion, or track releases directly on GitHub.</p>
+          <div class="lp-contact-links">
+            <a href="{GITHUB_ISSUES}" target="_blank" rel="noopener noreferrer"><span>GitHub Issues &amp; Discussions</span>{icon_arrow_right()}</a>
+            <a href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer"><span>Explore AcadMess Repository</span>{icon_arrow_right()}</a>
+          </div>
+        </article>
+      </div>
+
+      <article class="lp-author-hero" id="contact" data-reveal>
+        <div class="lp-author-hero-copy">
+          <span class="lp-kicker">Built by Vishal Dhariwal</span>
+          <h2>Let&rsquo;s connect &amp; build together.</h2>
+          <p>Questions, feedback, or collaborations? Reach out on LinkedIn or GitHub and connect with me directly.</p>
         </div>
-      </article>
-      <article class="lp-contact-card" id="contact" data-reveal="from-right"><span class="lp-kicker">Contact</span>
-        <h2>Let’s build a better study workflow.</h2>
-        <p>Share a question, report a problem, or explore the project through its public GitHub channels.</p>
-        <div class="lp-contact-links">
-          <a href="{GITHUB_ISSUES}" target="_blank" rel="noopener noreferrer"><span>Contact through GitHub Issues</span>{icon_arrow_right()}</a>
-          <a href="{GITHUB_REPO}" target="_blank" rel="noopener noreferrer"><span>Explore the repository</span>{icon_arrow_right()}</a>
+        <div class="lp-author-actions">
+          <a class="lp-button" href="https://www.linkedin.com/in/vishal-dhariwal" target="_blank" rel="noopener noreferrer">Connect on LinkedIn {icon_arrow_right()}</a>
+          <a class="lp-button secondary" href="https://github.com/VishalDhariwal" target="_blank" rel="noopener noreferrer">{icon_github(16)} GitHub (@VishalDhariwal)</a>
         </div>
       </article>
     </div>
@@ -458,7 +481,8 @@ def _render_footer() -> str:
             "Workspace",
             (
                 ("Get Started", "/app"),
-                ("LLM Connection", "/ui/connect"),
+                ("Quick Upload", "/ui/quick"),
+                ("Connect AI", "/ui/connect"),
             ),
         ),
         (
@@ -697,6 +721,25 @@ _LANDING_SCRIPT = r"""
     onScroll();
   });
   onScroll();
+
+  const navLinks = Array.from(document.querySelectorAll('.lp-links a[href^="#"]'));
+  const navTargets = navLinks
+    .map((link) => ({ link, el: document.querySelector(link.getAttribute('href')) }))
+    .filter((item) => item.el);
+  const updateActiveNav = () => {
+    if (!navTargets.length) return;
+    const scrollPos = window.scrollY + 130;
+    let activeLink = navTargets[0].link;
+    for (const item of navTargets) {
+      if (item.el.offsetTop <= scrollPos) activeLink = item.link;
+    }
+    navLinks.forEach((link) => link.classList.toggle('is-active', link === activeLink));
+  };
+  navLinks.forEach((link) => link.addEventListener('click', () => {
+    navLinks.forEach((l) => l.classList.toggle('is-active', l === link));
+  }));
+  window.addEventListener('scroll', updateActiveNav, { passive: true });
+  updateActiveNav();
 })();
 """
 

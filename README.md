@@ -27,6 +27,7 @@
 
 <p align="center">
   <img src="docs/assets/acadmess-local-preview.jpg" alt="AcadMess Local Edition" width="760" />
+  
 </p>
 
 ---
@@ -34,15 +35,15 @@
 ## Why AcadMess?
 
 Studying for exams with AI usually breaks down in four ways — **AcadMess solves all four:**
-- **No upload limits:** Index your entire semester's `.pptx`, `.pdf`, and `.docx` files once instead of hitting per-chat file upload caps.
+- **No upload limits:** Index your entire semester's `.pptx`, `.pdf`, `.docx`, `.ipynb`, and image files once instead of hitting per-chat file upload caps.
 - **No lost context across long chats:** Keep your course knowledge accessible across long conversations and brand-new chat threads without starting over.
 - **No scattered materials across AI tools:** Maintain one unified academic library and connect it to **ChatGPT**, **Claude**, or any MCP-compatible assistant.
 - **\$0 extra cost — just your laptop:** 100% free and open-source; runs locally with free Docker, local embeddings, and local PostgreSQL (no vector DB bills or extra API subscriptions).
 
 **AcadMess does not build another chatbot.** Instead, it gives your existing AI assistants a structured, private academic retrieval layer:
-1. **Upload once**: Add your subjects and upload `.pdf`, `.pptx`, or `.docx` lecture materials.
+1. **Upload once**: Organize subjects in **Library** (`.pdf`, `.pptx`, `.docx`, `.ipynb`, images) **or** drop standalone papers, reports, notebooks, and images into **Quick Upload** (no subjects or vector RAG needed).
 2. **Connect your AI**: Link your workspace to ChatGPT (via HTTPS MCP + OAuth 2.1) or Claude Desktop (via local STDIO).
-3. **Study on-syllabus**: Ask questions naturally — AcadMess retrieves only the relevant slides, tables, speaker notes, and slide images with exact source citations.
+3. **Study on-syllabus**: Ask questions naturally — AcadMess retrieves only the relevant slides, notebook cells, images, tables, and speaker notes with exact source citations.
 
 ---
 
@@ -116,19 +117,22 @@ See [docs/LOCAL_EDITION.md](docs/LOCAL_EDITION.md) for backup, update (`./start.
 
 ## Key Features
 
-- **Course-Aware Hierarchy**: Organizes materials by `Subject` → ordered `CourseUnit` → `Document` → `Page/Slide` with draft/publish versioning.
-- **Multimodal Parsing (`.pptx`, `.pdf`, `.docx`)**:
+- **Quick Upload (No-RAG Direct Read)**: Drop a standalone research paper, report, `.ipynb` notebook, or image with an editable filename-based title — processed immediately without creating subjects or building vector embeddings.
+- **Course-Aware Library**: Organizes materials by `Subject` → ordered `CourseUnit` → `Document` → `Page/Slide` with draft/publish versioning and server-side pagination.
+- **Multimodal Parsing (`.pptx`, `.pdf`, `.docx`, `.ipynb`, `.png`/`.jpg`/`.webp`)**:
   - **PPTX**: `python-pptx` reading-order text, native tables, embedded images, **speaker notes**, and headless LibreOffice slide rendering.
-  - **PDF**: `Docling` layout/reading-order + `TableFormer` table extraction + `PyMuPDF` full-page rendering and figure/equation cropping.
+  - **PDF**: Fast `PyMuPDF` extraction by default, **Text only** mode (skip image/page renders), and optional **Deep extraction** (`Docling` layout/reading-order + `TableFormer` table extraction) + full-page WebP rendering.
   - **DOCX**: LibreOffice → PDF rendering with `python-docx` fallback.
-- **Hybrid Search & Cross-Encoder Reranking**:
+  - **Jupyter Notebooks (`.ipynb`)**: Read-only JSON parsing of markdown, LaTeX, fenced code cells, optional cell outputs (`Include outputs`), and embedded plot images.
+  - **Images**: Validated `.png`, `.jpg`, `.jpeg`, and `.webp` uploads normalized to WebP for direct inspection by ChatGPT/Claude.
+- **Hybrid Search & Cross-Encoder Reranking (Library)**:
   - `pgvector` dense cosine search (`BAAI/bge-base-en-v1.5`, 768-dim) + PostgreSQL `tsvector` full-text + `pg_trgm` trigram search.
-  - Reciprocal Rank Fusion (RRF) + `BAAI/bge-reranker-base` reranking.
+  - Reciprocal Rank Fusion (RRF) + `BAAI/bge-reranker-base` reranking (top 13).
   - **Ambiguity detection** and **evidence confidence gating** to flag out-of-syllabus queries.
 - **Read-Only MCP Server (STDIO + Streamable HTTP)**:
-  - Exposes `list_subjects`, `get_course_outline`, `search_course_materials`, `search_visual_assets`, `get_slide_content`, `get_slide_image`, and `get_related_slides`.
-- **Slide Inspector UI**: Side-by-side rendered slide previews, extracted Markdown, speaker notes, tables, and visual asset editing.
-- **Multi-Tenant Workspaces (Hosted / Org Mode)**: Personal workspaces, Study Groups with 24-hour rotating invite codes, and University workspaces with Admin/Teacher/Student semester & elective isolation over OAuth 2.1 + PKCE + DCR.
+  - Course Library tools: `list_subjects`, `get_course_outline`, `search_course_materials`, `search_visual_assets`, `get_slide_content`, `get_slide_image`, `get_related_slides`.
+  - Quick Upload tools: `list_quick_documents`, `read_quick_document`, `get_quick_document_image`.
+- **Slide & Quick Inspector UI**: Side-by-side rendered slide/page previews, extracted Markdown, speaker notes, tables, and visual asset editing.
 - **Optional Vision Enrichment**: Disabled by default (`ACADMESS_VISION_PROVIDER=noop`); pluggable `GeminiVisionProvider` ready when enabled.
 
 ---
@@ -156,51 +160,35 @@ Core Retrieval & Context Engine      FastAPI Management API & Slide Inspector UI
 
 ---
 
-## Future Working Scope: Developer & Hosted Setup
+## Local Development & Testing
 
-> **Status: Planned / Future Working Scope.** The current ready-to-use release is **AcadMess Local Edition** above. Cloud hosting, university multi-tenant rollouts, and production contributor workflows below are part of future working scope.
+For source development using [`uv`](https://docs.astral.sh/uv/) and Docker Compose (`docker-compose.yml`):
 
-For local source development (native Apple Silicon **MPS** speed) or future hosted multi-tenant deployments, use `uv` and [`bootstrap.sh`](bootstrap.sh).
-
-### 1. Prerequisites
-- Python **3.11–3.13** and [`uv`](https://docs.astral.sh/uv/)
-- **Docker** & **Docker Compose**
-
-### 2. Clone & Configure
 ```bash
 git clone https://github.com/VishalDhariwal/AcadMess.git
 cd AcadMess
-cp .env.example .env
 uv sync --extra dev
+./start.sh up --build
 ```
 
-### 3. Run with `bootstrap.sh`
-```bash
-./bootstrap.sh up                  # Postgres + LibreOffice + ngrok in Docker; native FastAPI/MPS on host
-./bootstrap.sh up --no-tunnel      # Localhost only (no ngrok container)
-./bootstrap.sh up --docker-app     # Run API & worker inside Docker
-./bootstrap.sh status              # Check containers, local PID, and live MCP URL
-./bootstrap.sh verify              # Run live OAuth 2.1 + DCR smoke check
-./bootstrap.sh down                # Stop local server and all Docker containers
-```
-
-### Organization Mode & Production Notes
-- **Organization Mode**: Set `ACADMESS_ORG_MODE=true` to enable University workspaces, Admin/Teacher/Student roles, invite codes, and strict semester/elective isolation over OAuth 2.1 + Dynamic Client Registration (DCR).
-- **Production Security**: Set `ACADMESS_ENV_MODE=production`, a 32+ character `ACADMESS_SESSION_SECRET`, HTTPS `ACADMESS_PUBLIC_BASE_URL`, `ACADMESS_ALLOW_SELF_SCOPE=false`, and `ACADMESS_INGESTION_MODE=external`. Startup fails closed if any dev toggle remains enabled.
-- **External Postgres / Azure Blob**: Supports `ACADMESS_EXTERNAL_DATABASE_URL` (e.g. Supabase) and `ACADMESS_STORAGE_BACKEND=azure_blob`.
-- **Optional Vision Enrichment**: Set `ACADMESS_VISION_PROVIDER=gemini` and `ACADMESS_GEMINI_API_KEY=...`, then run `uv run acadmess ingest enrich <document_id>` and `uv run acadmess index backfill`.
-
----
-
-## Testing & Evaluations
+Run linting, unit tests, and retrieval benchmarks:
 
 ```bash
 uv run ruff check src tests alembic evals
-uv run pytest -v
+uv run pytest tests/unit/ -v
 uv run python evals/run_eval.py evals/dataset.example.jsonl
 ```
 
+See [evals/BENCHMARKS.md](evals/BENCHMARKS.md) for retrieval accuracy & latency benchmarks.
+
 ---
+
+## Author & Connect
+
+Built by **Vishal Dhariwal**:
+- **LinkedIn**: [linkedin.com/in/vishal-dhariwal](https://www.linkedin.com/in/vishal-dhariwal)
+- **GitHub**: [github.com/VishalDhariwal](https://github.com/VishalDhariwal)
+- **Repository**: [github.com/VishalDhariwal/AcadMess](https://github.com/VishalDhariwal/AcadMess)
 
 ## Contributing
 

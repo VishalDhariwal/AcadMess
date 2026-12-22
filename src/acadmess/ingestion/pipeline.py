@@ -22,6 +22,8 @@ from acadmess.db.models import (
 )
 from acadmess.ingestion.chunker import chunk_page
 from acadmess.ingestion.formatting import strip_nul_bytes
+from acadmess.ingestion.image_parser import IMAGE_EXTENSIONS, ImageParser
+from acadmess.ingestion.ipynb_parser import IpynbParser
 from acadmess.ingestion.models import ExtractedDocument
 from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.providers.vision import NoOpVisionProvider, VisionProvider
@@ -87,6 +89,8 @@ class IngestionService:
         pptx_parser: object,
         pdf_parser: object,
         docx_parser: object,
+        ipynb_parser: object | None = None,
+        image_parser: object | None = None,
         vision_provider: VisionProvider | None = None,
         vision_enricher: VisionEnricher | None = None,
         embedding_indexer: EmbeddingIndexer | None = None,
@@ -97,6 +101,8 @@ class IngestionService:
         self.pptx_parser = pptx_parser
         self.pdf_parser = pdf_parser
         self.docx_parser = docx_parser
+        self.ipynb_parser = ipynb_parser or IpynbParser()
+        self.image_parser = image_parser or ImageParser()
         self.vision_provider = vision_provider or NoOpVisionProvider()
         self.vision_enricher = vision_enricher or VisionEnricher(self.vision_provider)
         self.embedding_indexer = embedding_indexer
@@ -148,6 +154,7 @@ class IngestionService:
         strict_render: bool = False,
         parse_images: bool = True,
         deep_extraction: bool = False,
+        include_outputs: bool = True,
         embed: bool = True,
         force: bool = False,
     ) -> IngestionResult:
@@ -155,8 +162,12 @@ class IngestionService:
             raise FileNotFoundError(f"Input file not found: {file_path}")
 
         ext = file_path.suffix.lower()
-        if ext not in {".pdf", ".pptx", ".docx"}:
-            raise ValueError(f"Unsupported file extension {ext!r}; expected .pdf, .pptx, or .docx.")
+        allowed = {".pdf", ".pptx", ".docx", ".ipynb"} | IMAGE_EXTENSIONS
+        if ext not in allowed:
+            raise ValueError(
+                f"Unsupported file extension {ext!r}; "
+                "expected .pdf, .pptx, .docx, .ipynb, or an image (.png/.jpg/.jpeg/.webp)."
+            )
 
         parent_doc: Document | None = None
         if parent_document_id is not None:
@@ -374,6 +385,7 @@ class IngestionService:
                 strict_render=strict_render,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+                include_outputs=include_outputs,
             )
             if parse_images:
                 self.vision_enricher.enrich_document(extracted)
@@ -548,6 +560,7 @@ class IngestionService:
         strict_render: bool,
         parse_images: bool = True,
         deep_extraction: bool = False,
+        include_outputs: bool = True,
     ) -> ExtractedDocument:
         if ext == ".pptx":
             return self.pptx_parser.parse(  # type: ignore[attr-defined]
@@ -564,6 +577,19 @@ class IngestionService:
                 render_pages=render_pages,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+            )
+        if ext == ".ipynb":
+            return self.ipynb_parser.parse(  # type: ignore[attr-defined]
+                file_path,
+                title=title,
+                parse_images=parse_images,
+                include_outputs=include_outputs,
+            )
+        if ext in IMAGE_EXTENSIONS:
+            return self.image_parser.parse(  # type: ignore[attr-defined]
+                file_path,
+                title=title,
+                parse_images=parse_images,
             )
         return self.docx_parser.parse(  # type: ignore[attr-defined]
             file_path,
@@ -586,4 +612,9 @@ class IngestionService:
                 "application/vnd.openxmlformats-officedocument."
                 "wordprocessingml.document"
             ),
+            ".ipynb": "application/x-ipynb+json",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
         }[ext]

@@ -518,3 +518,69 @@ class OAuthToken(TimestampMixin, Base):
     revoked: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+
+
+class QuickDocument(TimestampMixin, Base):
+    """Standalone document uploaded via Quick Upload without subject/vector-RAG overhead."""
+
+    __tablename__ = "quick_documents"
+    __table_args__ = (
+        Index("ix_quick_documents_workspace", "workspace_id"),
+        Index("ix_quick_documents_uploaded_by", "uploaded_by_user_id"),
+        Index("ix_quick_documents_sha", "workspace_id", "file_sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_filename: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    file_ext: Mapped[str] = mapped_column(String(16), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default=text("0"), nullable=False
+    )
+    source_storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    total_pages: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ingestion_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    is_published: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    pages: Mapped[list["QuickPage"]] = relationship(
+        back_populates="quick_document",
+        cascade="all, delete-orphan",
+        order_by="QuickPage.page_number",
+    )
+
+
+class QuickPage(TimestampMixin, Base):
+    """Extracted page, notebook section, or image belonging to a QuickDocument."""
+
+    __tablename__ = "quick_pages"
+    __table_args__ = (
+        UniqueConstraint("quick_document_id", "page_number", name="uq_quick_doc_page_num"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    quick_document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("quick_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(512))
+    raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    clean_markdown: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    rendered_image_key: Mapped[str | None] = mapped_column(String(1024))
+    has_visuals: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_tables: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_equations: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    quick_document: Mapped["QuickDocument"] = relationship(back_populates="pages")

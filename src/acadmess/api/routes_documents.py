@@ -1,6 +1,7 @@
 """REST endpoints for document upload, reprocessing, deletion, images, and asset fixes."""
 
 import hashlib
+import json
 import tempfile
 import uuid
 import zipfile
@@ -11,6 +12,8 @@ from typing import Annotated
 import fitz
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
+from PIL import Image as PILImage
+from PIL import UnidentifiedImageError
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
@@ -24,6 +27,7 @@ from acadmess.api.schemas import (
     IngestionJobOut,
 )
 from acadmess.db.models import Document, IngestionJob, Page, Subject, VisualAsset
+from acadmess.ingestion.image_parser import IMAGE_EXTENSIONS
 from acadmess.ingestion.pipeline import IngestionResult
 from acadmess.ingestion.worker import QueuedIngestionTask
 from acadmess.services.workspaces import QuotaExceededError
@@ -31,7 +35,7 @@ from acadmess.storage.base import document_source_key
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
-ALLOWED_EXTENSIONS = {".pdf", ".pptx", ".docx"}
+ALLOWED_EXTENSIONS = {".pdf", ".pptx", ".docx", ".ipynb"} | IMAGE_EXTENSIONS
 
 
 def _get_scoped_document(
@@ -182,6 +186,7 @@ def _enqueue_upload_job(
     render_pages: bool,
     parse_images: bool = True,
     deep_extraction: bool = False,
+    include_outputs: bool = True,
     embed: bool = True,
     force: bool = True,
 ) -> JSONResponse:
@@ -197,6 +202,11 @@ def _enqueue_upload_job(
         ".pdf": "application/pdf",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".ipynb": "application/x-ipynb+json",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
     }
 
     task: QueuedIngestionTask
@@ -310,6 +320,7 @@ def _enqueue_upload_job(
             render_pages=render_pages and parse_images,
             parse_images=parse_images,
             deep_extraction=deep_extraction,
+            include_outputs=include_outputs,
             embed=embed,
             force=force,
             quota_reserved=reserved_workspace_id is not None,
@@ -420,6 +431,34 @@ def _validate_upload_content(path: Path, ext: str, settings) -> None:
         except fitz.FileDataError as exc:
             raise HTTPException(status_code=415, detail="Uploaded PDF is malformed.") from exc
         return
+    if ext == ".ipynb":
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=415, detail="Uploaded notebook is not valid JSON."
+            ) from exc
+        if not isinstance(payload, dict) or (
+            not isinstance(payload.get("cells"), list)
+            and not isinstance(payload.get("worksheets"), list)
+        ):
+            raise HTTPException(
+                status_code=415, detail="Uploaded .ipynb is missing notebook cells."
+            )
+        return
+    if ext in IMAGE_EXTENSIONS:
+        prev_max = PILImage.MAX_IMAGE_PIXELS
+        PILImage.MAX_IMAGE_PIXELS = 40_000_000
+        try:
+            with PILImage.open(path) as img:
+                img.verify()
+        except (UnidentifiedImageError, OSError, PILImage.DecompressionBombError) as exc:
+            raise HTTPException(
+                status_code=415, detail="Uploaded image is invalid or corrupted."
+            ) from exc
+        finally:
+            PILImage.MAX_IMAGE_PIXELS = prev_max
+        return
     _validate_archive(path, ext, settings)
 
 
@@ -432,7 +471,10 @@ def _stage_validated_upload(file: UploadFile, settings):
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported file extension {ext!r}. Allowed: .pdf, .pptx, or .docx.",
+            detail=(
+                f"Unsupported file extension {ext!r}. "
+                "Allowed: .pdf, .pptx, .docx, .ipynb, .png, .jpg, .jpeg, .webp."
+            ),
         )
     max_file_bytes = settings.max_upload_mb * 1024 * 1024
     with tempfile.TemporaryDirectory(prefix="acadmess_upload_stage_") as tmp_dir:
@@ -517,6 +559,7 @@ def upload_document(
     render_pages: Annotated[bool, Form()] = True,
     parse_images: Annotated[bool, Form()] = True,
     deep_extraction: Annotated[bool, Form()] = False,
+    include_outputs: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
@@ -558,6 +601,7 @@ def upload_document(
                 render_pages=render_pages and parse_images,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+                include_outputs=include_outputs,
                 embed=embed,
                 force=force,
             )
@@ -596,6 +640,7 @@ def upload_document(
                     render_pages=render_pages and parse_images,
                     parse_images=parse_images,
                     deep_extraction=deep_extraction,
+                    include_outputs=include_outputs,
                     embed=embed,
                     force=force,
                     source_filename=filename,
@@ -626,6 +671,7 @@ def upload_document_version(
     render_pages: Annotated[bool, Form()] = True,
     parse_images: Annotated[bool, Form()] = True,
     deep_extraction: Annotated[bool, Form()] = False,
+    include_outputs: Annotated[bool, Form()] = True,
     embed: Annotated[bool, Form()] = True,
     force: Annotated[bool, Form()] = False,
 ) -> IngestionResult | JSONResponse:
@@ -661,6 +707,7 @@ def upload_document_version(
                 render_pages=render_pages and parse_images,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+                include_outputs=include_outputs,
                 embed=embed,
                 force=force,
             )
@@ -687,6 +734,7 @@ def upload_document_version(
                     render_pages=render_pages and parse_images,
                     parse_images=parse_images,
                     deep_extraction=deep_extraction,
+                    include_outputs=include_outputs,
                     embed=embed,
                     force=force,
                     source_filename=filename,
@@ -827,6 +875,7 @@ def reprocess_document(
     render_pages: bool = True,
     parse_images: bool = True,
     deep_extraction: bool = False,
+    include_outputs: bool = True,
     embed: bool = True,
     async_mode: bool = False,
 ) -> IngestionResult | JSONResponse:
@@ -886,6 +935,7 @@ def reprocess_document(
                 render_pages=render_pages and parse_images,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+                include_outputs=include_outputs,
                 embed=embed,
                 force=True,
             )
@@ -920,6 +970,7 @@ def reprocess_document(
                 render_pages=render_pages and parse_images,
                 parse_images=parse_images,
                 deep_extraction=deep_extraction,
+                include_outputs=include_outputs,
                 embed=embed,
                 force=True,
             )

@@ -87,3 +87,48 @@ def asset_image_key(
         f"{_subject_prefix(subject_id, workspace_id)}/docs/{document_id}/assets/"
         f"page_{page_number:04d}_asset_{asset_index:03d}.{clean_ext}"
     )
+
+
+def _quick_prefix(document_id: str, workspace_id: str | None = None) -> str:
+    if workspace_id:
+        return f"workspaces/{workspace_id}/quick/{document_id}"
+    return f"quick/{document_id}"
+
+
+def quick_document_source_key(
+    document_id: str,
+    filename: str,
+    *,
+    workspace_id: str | None = None,
+) -> str:
+    """Build deterministic key for a Quick Upload source file."""
+    suffix = Path(filename).suffix.lower()
+    return f"{_quick_prefix(document_id, workspace_id)}/source/source{suffix}"
+
+
+def quick_page_image_key(
+    document_id: str,
+    page_number: int,
+    ext: str = "webp",
+    *,
+    workspace_id: str | None = None,
+) -> str:
+    """Build deterministic key for a Quick Upload rendered page or image."""
+    clean_ext = ext.lstrip(".")
+    return f"{_quick_prefix(document_id, workspace_id)}/pages/page_{page_number:04d}.{clean_ext}"
+
+
+def quick_asset_image_key(
+    document_id: str,
+    page_number: int,
+    asset_index: int,
+    ext: str = "png",
+    *,
+    workspace_id: str | None = None,
+) -> str:
+    """Build deterministic key for a Quick Upload extracted visual asset."""
+    clean_ext = ext.lstrip(".")
+    return (
+        f"{_quick_prefix(document_id, workspace_id)}/assets/"
+        f"page_{page_number:04d}_asset_{asset_index:03d}.{clean_ext}"
+    )

@@ -24,6 +24,7 @@ from acadmess.api.resource_middleware import (
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
 from acadmess.api.routes_oauth import router as oauth_router
+from acadmess.api.routes_quick import router as quick_router
 from acadmess.auth.oauth_server import AcadmessOAuthProvider
 from acadmess.auth.verifier import AcadmessTokenVerifier, build_http_scope_resolver
 from acadmess.local_tunnel import load_saved_ngrok_token, start_ngrok_tunnel, stop_ngrok_tunnel
@@ -250,6 +251,7 @@ def create_app(
     app.include_router(oauth_router)
     app.include_router(courses_router)
     app.include_router(documents_router)
+    app.include_router(quick_router)
     app.include_router(ui_router)
 
     @app.middleware("http")

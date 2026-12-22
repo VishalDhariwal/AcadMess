@@ -30,6 +30,8 @@ from acadmess.api.ui.icons import (
     icon_book,
     icon_check,
     icon_dots,
+    icon_file,
+    icon_layers,
     icon_plus,
     icon_upload,
 )
@@ -218,6 +220,7 @@ def _build_page_href(
     q: str,
     doc_filter: str,
     status_filter: str,
+    subject_filter: str = "",
 ) -> str:
     params: dict[str, str | int] = {"page": page, "per_page": per_page}
     if q:
@@ -226,6 +229,8 @@ def _build_page_href(
         params["doc_filter"] = doc_filter
     if status_filter:
         params["status_filter"] = status_filter
+    if subject_filter:
+        params["subject_filter"] = subject_filter
     return f"{base_url}?{urlencode(params)}#materials"
 
 
@@ -240,10 +245,17 @@ def _render_materials_card(
     q: str = "",
     doc_filter: str = "all",
     status_filter: str = "",
+    subject_filter: str = "",
     base_url: str = "/app",
     show_status_filter: bool = False,
+    show_subject_filter: bool = False,
 ) -> str:
     filtered_docs = list(snap.docs)
+    if subject_filter:
+        subj_norm = subject_filter.strip().upper()
+        filtered_docs = [
+            d for d in filtered_docs if d.subject.code.upper() == subj_norm
+        ]
     q_norm = q.strip().lower()
     if q_norm:
         filtered_docs = [
@@ -295,6 +307,7 @@ def _render_materials_card(
                 q=q,
                 doc_filter=doc_filter,
                 status_filter=status_filter,
+                subject_filter=subject_filter,
             )
             next_href = _build_page_href(
                 base_url,
@@ -303,13 +316,14 @@ def _render_materials_card(
                 q=q,
                 doc_filter=doc_filter,
                 status_filter=status_filter,
+                subject_filter=subject_filter,
             )
             start_p = max(1, current_page - 2)
             end_p = min(total_pages, start_p + 4)
             start_p = max(1, end_p - 4)
             page_nums = "".join(
                 f'<a class="page-btn{" active" if p == current_page else ""}" '
-                f'href="{esc(_build_page_href(base_url, page=p, per_page=per_page, q=q, doc_filter=doc_filter, status_filter=status_filter))}">{p}</a>'
+                f'href="{esc(_build_page_href(base_url, page=p, per_page=per_page, q=q, doc_filter=doc_filter, status_filter=status_filter, subject_filter=subject_filter))}">{p}</a>'
                 for p in range(start_p, end_p + 1)
             )
             controls = (
@@ -391,7 +405,8 @@ def _render_materials_card(
         rows.append(
             f"""
 <tr class="mat-row search-item" data-doc-type="{esc(doc.doc_type.lower())}"
-    data-ext="{ext}" data-status="{'published' if pub else 'draft'}" data-search="{esc(blob)}">
+    data-ext="{ext}" data-status="{'published' if pub else 'draft'}"
+    data-subject="{esc(doc.subject.code.upper())}" data-search="{esc(blob)}">
   <td>
     <div style="display:flex;align-items:center;gap:10px;">
       {file_ext_badge(doc.source_filename)}
@@ -434,6 +449,21 @@ def _render_materials_card(
         for key, label in pills
     )
 
+    subject_sel = ""
+    if show_subject_filter and snap.subjects:
+        subj_opts = "".join(
+            f'<option value="{esc(s.code)}"'
+            f'{" selected" if subject_filter.strip().upper() == s.code.upper() else ""}>'
+            f"{esc(s.code)} &mdash; {esc(s.name)}</option>"
+            for s in snap.subjects
+        )
+        subject_sel = (
+            '<select id="mat-subject-filter" class="form-select" '
+            'style="width:auto;max-width:210px;padding:5px 12px;font-size:0.82rem;border-radius:999px;">'
+            '<option value="">All Subjects</option>'
+            f"{subj_opts}</select>"
+        )
+
     server_paged_attr = ' data-server-paged="1"' if per_page is not None else ""
     return f"""
 <div id="materials" class="section-hdr">
@@ -442,6 +472,7 @@ def _render_materials_card(
     <div class="seg-pills" id="mat-type-pills"{server_paged_attr}>
       {pills_html}
     </div>
+    {subject_sel}
     {status_sel}
     <input id="mat-inline-search" class="inline-search" style="padding-left:14px;"
       type="search" value="{esc(q)}" placeholder="Filter materials..." />
@@ -495,10 +526,12 @@ function navigateMaterialFilters() {
   params.set('page', '1');
   const q = (document.getElementById('mat-inline-search')?.value || '').trim();
   const st = document.getElementById('mat-status-filter')?.value || '';
+  const subj = document.getElementById('mat-subject-filter')?.value || '';
   if (q) params.set('q', q); else params.delete('q');
   if (activeMatFilter && activeMatFilter !== 'all') params.set('doc_filter', activeMatFilter);
   else params.delete('doc_filter');
   if (st) params.set('status_filter', st); else params.delete('status_filter');
+  if (subj) params.set('subject_filter', subj); else params.delete('subject_filter');
   window.location.href = '/app?' + params.toString() + '#materials';
 }
 
@@ -511,6 +544,7 @@ function applyMaterialFilters() {
   const topQ = (document.getElementById('global-search-input')?.value || '').trim().toLowerCase();
   const q = inlineQ || topQ;
   const st = document.getElementById('mat-status-filter')?.value || '';
+  const subj = (document.getElementById('mat-subject-filter')?.value || '').trim().toUpperCase();
   document.querySelectorAll('tr.mat-row').forEach(tr => {
     const matchQ = !q || (tr.dataset.search || '').includes(q);
     const f = activeMatFilter;
@@ -520,7 +554,8 @@ function applyMaterialFilters() {
       (f === 'pdf' && tr.dataset.ext === 'pdf') ||
       (f === 'docx' && tr.dataset.ext === 'docx');
     const matchSt = !st || tr.dataset.status === st;
-    tr.style.display = (matchQ && matchType && matchSt) ? '' : 'none';
+    const matchSubj = !subj || (tr.dataset.subject || '') === subj;
+    tr.style.display = (matchQ && matchType && matchSt && matchSubj) ? '' : 'none';
   });
 }
 
@@ -549,6 +584,7 @@ if (matInlineSearch) {
   }
 }
 document.getElementById('mat-status-filter')?.addEventListener('change', applyMaterialFilters);
+document.getElementById('mat-subject-filter')?.addEventListener('change', applyMaterialFilters);
 """
 
 
@@ -560,6 +596,7 @@ def portal_dashboard(
     q: str = Query(default=""),
     doc_filter: str = Query(default="all"),
     status_filter: str = Query(default=""),
+    subject_filter: str = Query(default=""),
 ) -> HTMLResponse:
     snap = load_portal_snapshot(ctx)
     total_pages_indexed = sum(d.total_pages for d in snap.docs)
@@ -578,23 +615,46 @@ def portal_dashboard(
         else ""
     )
 
+    subj_label = "Subject" if len(snap.subjects) == 1 else "Subjects"
+    doc_label = "Document" if len(snap.docs) == 1 else "Documents"
+
     body_html = f"""
 <div class="hero-row">
   <div>
     <h1 class="hero-title">Library</h1>
-    <p class="hero-sub">Organize your subjects, upload slides and PDFs, and search them from ChatGPT or Claude.</p>
   </div>
   <div class="cta-row">{new_subj_btn}{upload_btn}</div>
 </div>
 
-<div class="summary-strip">
-  <span class="summary-stat"><strong>{len(snap.subjects)}</strong> subjects</span>
-  <span class="summary-dot">&middot;</span>
-  <span class="summary-stat"><strong>{len(snap.docs)}</strong> documents</span>
-  <span class="summary-dot">&middot;</span>
-  <span class="summary-stat"><strong>{published_docs}</strong> published</span>
-  <span class="summary-dot">&middot;</span>
-  <span class="summary-stat"><strong>{total_pages_indexed}</strong> pages indexed</span>
+<div class="stat-grid">
+  <div class="stat-card">
+    <div class="stat-ico ico-blue">{icon_book(19)}</div>
+    <div>
+      <div class="stat-card-value">{len(snap.subjects)}</div>
+      <div class="stat-card-label">{subj_label}</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-ico ico-purple">{icon_file(19)}</div>
+    <div>
+      <div class="stat-card-value">{len(snap.docs)}</div>
+      <div class="stat-card-label">{doc_label}</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-ico ico-emerald">{icon_check(19)}</div>
+    <div>
+      <div class="stat-card-value">{published_docs}</div>
+      <div class="stat-card-label">Published</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-ico ico-amber">{icon_layers(19)}</div>
+    <div>
+      <div class="stat-card-value">{total_pages_indexed:,}</div>
+      <div class="stat-card-label">Pages Indexed</div>
+    </div>
+  </div>
 </div>
 
 <div class="section-hdr">
@@ -611,8 +671,10 @@ def portal_dashboard(
     q=q,
     doc_filter=doc_filter,
     status_filter=status_filter,
+    subject_filter=subject_filter,
     base_url="/app",
     show_status_filter=ctx.include_unpublished,
+    show_subject_filter=True,
 )}
 """
     return _render_page(
@@ -729,9 +791,6 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
 <div class="connect-page">
   <div class="connect-page-header">
     <h1 class="hero-title">Connect AI</h1>
-    <p class="hero-sub">
-      Link ChatGPT or Claude to your local Acadmess library using your MCP endpoint and one-time pairing code.
-    </p>
   </div>
 
   <div class="connect-tabs" role="tablist" aria-label="Connection and Setup Guide">
@@ -739,6 +798,8 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
       data-connect-tab="connection">Connection</button>
     <button type="button" class="connect-tab" role="tab" aria-selected="false"
       data-connect-tab="guide">ChatGPT Setup Guide</button>
+    <button type="button" class="connect-tab" role="tab" aria-selected="false"
+      data-connect-tab="claude">Claude Desktop</button>
   </div>
 
   <div class="connect-tab-panel" data-connect-panel="connection">
@@ -891,6 +952,64 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
             </div>
             <img class="connect-guide-shot" src="/ui/assets/guide/guide-acadmess-authorize.webp"
               alt="Acadmess pairing code authorization screen" onclick="openGuideLightbox(this.src, this.alt)" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="connect-tab-panel" data-connect-panel="claude" hidden>
+    <div class="card connect-guide-card">
+      <h2>Claude Desktop Configuration</h2>
+      <p class="connect-guide-intro">Connect Claude Desktop directly over local STDIO — no ngrok tunnel required.</p>
+
+      <div class="connect-guide-steps">
+        <div class="connect-guide-step">
+          <div class="connect-guide-num">1</div>
+          <div>
+            <h3>Generate your Claude Desktop config snippet</h3>
+            <p>Run this command in your Acadmess folder (macOS / Linux: <code>./start.sh</code>, Windows: <code>.\\start.cmd</code>):</p>
+            <div class="guide-inline-chip">
+              <code id="claude-cli-cmd">./start.sh claude-config local-owner@acadmess.invalid</code>
+              <button type="button" class="btn btn-outline btn-sm local-copy-button"
+                data-copy-target="claude-cli-cmd" data-copy-status="claude-cmd-copy-status"
+                data-copy-label="Copy">Copy</button>
+              <span id="claude-cmd-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="connect-guide-step">
+          <div class="connect-guide-num">2</div>
+          <div>
+            <h3>Paste into <code>claude_desktop_config.json</code></h3>
+            <p>Open your Claude Desktop config file and merge the printed <code>mcpServers</code> block:</p>
+            <ul>
+              <li><strong>macOS:</strong> <code>~/Library/Application Support/Claude/claude_desktop_config.json</code></li>
+              <li><strong>Windows:</strong> <code>%APPDATA%\\Claude\\claude_desktop_config.json</code></li>
+            </ul>
+            <pre class="code-block" id="claude-json-snippet">{{
+  "mcpServers": {{
+    "acadmess": {{
+      "command": "docker",
+      "args": ["exec", "-i", "acadmess-local-app", "acadmess", "mcp", "serve", "--stdio"]
+    }}
+  }}
+}}</pre>
+            <div style="margin-top:8px;display:flex;align-items:center;gap:8px;">
+              <button type="button" class="btn btn-outline btn-sm local-copy-button"
+                data-copy-target="claude-json-snippet" data-copy-status="claude-json-copy-status"
+                data-copy-label="Copy JSON">Copy JSON</button>
+              <span id="claude-json-copy-status" class="connect-copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="connect-guide-step">
+          <div class="connect-guide-num">3</div>
+          <div>
+            <h3>Restart Claude Desktop</h3>
+            <p>Quit and reopen Claude Desktop. Acadmess tools (Library search + Quick Upload) will appear under the MCP tools icon.</p>
           </div>
         </div>
       </div>

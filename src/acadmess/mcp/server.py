@@ -48,8 +48,9 @@ def _log_tool_tokens(tool_name: str, payload: dict[str, Any]) -> dict[str, Any]:
 TUTOR_INSTRUCTIONS = """\
 You are connected to Acadmess, the student's personal course-aware academic knowledge base.
 Follow these tutoring principles strictly:
-1. Discover courses (`list_subjects`) and syllabus order (`get_course_outline`) before teaching
-   a subject "from the beginning".
+1. Always discover BOTH courses (`list_subjects`) AND standalone Quick Upload documents
+   (`list_quick_documents`) before saying no materials exist. Use `get_course_outline` before
+   teaching a subject "from the beginning", or `read_quick_document` for Quick Upload files.
 2. Scope searches with `subject` whenever the course is known. If `search_course_materials`
    returns `status: "ambiguous_subject"`, ask the student which course they mean instead of
    mixing slides from different subjects.
@@ -63,7 +64,10 @@ Follow these tutoring principles strictly:
    - **Supplementary explanation** (general background added to clarify), and
    - **Potential simplification or discrepancy** if a lecture slide appears imprecise.
 6. If `evidence_strength` is `"low"` or `"none"`, state clearly that the uploaded materials do
-   not cover the topic rather than pretending the slides support it."""
+   not cover the topic rather than pretending the slides support it.
+7. For standalone research papers, reports, Jupyter notebooks, or images not tied to a subject,
+   check `list_quick_documents` and read them directly with `read_quick_document` and
+   `get_quick_document_image`."""
 
 
 def create_mcp_server(
@@ -92,7 +96,11 @@ def create_mcp_server(
 
     @mcp.tool()
     def list_subjects(term: str | None = None) -> dict[str, Any]:
-        """List available academic courses/subjects with document and unit counts."""
+        """List available academic courses/subjects with document and unit counts.
+
+        Also reports `quick_document_count` for standalone Quick Upload files; call
+        `list_quick_documents` to browse papers, reports, notebooks, or images.
+        """
         return _log_tool_tokens("list_subjects", handler.list_subjects(term=term))
 
     @mcp.tool()
@@ -191,6 +199,52 @@ def create_mcp_server(
             "get_related_slides",
             handler.get_related_slides(page_id=page_id, window=window),
         )
+
+    @mcp.tool()
+    def list_quick_documents() -> dict[str, Any]:
+        """List standalone Quick Upload documents (papers, reports, notebooks, images)."""
+        return _log_tool_tokens("list_quick_documents", handler.list_quick_documents())
+
+    @mcp.tool()
+    def read_quick_document(
+        document_id: str,
+        start_page: int = 1,
+        end_page: int | None = None,
+        query: str | None = None,
+    ) -> dict[str, Any]:
+        """Read extracted pages/sections of a Quick Upload document directly (no vector RAG).
+
+        Pass `query` to filter matching pages/sections in longer documents, or paginate with
+        `start_page` / `end_page`.
+        """
+        return _log_tool_tokens(
+            "read_quick_document",
+            handler.read_quick_document(
+                document_id=document_id,
+                start_page=start_page,
+                end_page=end_page,
+                query=query,
+            ),
+        )
+
+    @mcp.tool()
+    def get_quick_document_image(
+        document_id: str,
+        page_number: int = 1,
+        output_format: Literal["png", "webp"] = "webp",
+    ) -> list[TextContent | ImageContent]:
+        """Fetch an uploaded image, notebook plot, or rendered page from a Quick Upload document."""
+        meta, image_bytes, mime_type = handler.get_quick_document_image(
+            document_id=document_id,
+            page_number=page_number,
+            output_format=output_format,
+        )
+        _log_tool_tokens("get_quick_document_image", meta)
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return [
+            TextContent(type="text", text=json.dumps(meta)),
+            ImageContent(type="image", data=encoded, mimeType=mime_type),
+        ]
 
     @mcp.resource("acadmess://subjects")
     def resource_subjects() -> str:
