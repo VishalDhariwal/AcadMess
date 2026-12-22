@@ -56,11 +56,13 @@ class CrossEncoderRerankerProvider:
 
     def _get_model(self) -> Any:
         if self._model is None:
+            import torch
             from sentence_transformers import CrossEncoder
 
             self._model = CrossEncoder(
                 self.model_name,
                 device=resolve_device(self.device),
+                activation_fn=torch.nn.Identity(),
             )
         return self._model
 

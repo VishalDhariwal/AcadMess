@@ -301,6 +301,14 @@ def slide_inspector(
       <input class="form-input" type="file" name="file" accept=".pdf,.pptx,.docx" required />
       <label class="form-label">Title (optional override)</label>
       <input class="form-input" name="title" value="{esc(doc.title)}" />
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+        <input type="checkbox" name="text_only" value="true" />
+        Text only (skip images &amp; OCR)
+      </label>
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+        <input type="checkbox" name="deep_extraction" value="true" />
+        Deep understanding extraction (tables, layout &amp; equations &mdash; slower)
+      </label>
       <div style="margin-top:12px;">
         <button type="submit" class="btn btn-primary">Upload Draft Version</button>
         <span id="new-version-status" class="status-msg"></span>
@@ -384,6 +392,11 @@ document.getElementById('new-version-form')?.addEventListener('submit', async (e
   msg.textContent = 'Uploading Draft version...';
   const fd = new FormData(e.target);
   fd.set('async_mode', 'true');
+  const textOnly = fd.has('text_only');
+  fd.delete('text_only');
+  fd.set('parse_images', textOnly ? 'false' : 'true');
+  fd.set('render_pages', textOnly ? 'false' : 'true');
+  fd.set('deep_extraction', fd.has('deep_extraction') ? 'true' : 'false');
   const res = await fetch('/api/documents/{doc.id}/versions', {{ method: 'POST', body: fd }});
   if (res.status === 202) {{
     const job = await res.json();

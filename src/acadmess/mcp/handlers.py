@@ -278,7 +278,7 @@ class AcademicToolHandler:
         *,
         page_id: str | None = None,
         asset_id: str | None = None,
-        output_format: Literal["png", "webp"] = "png",
+        output_format: Literal["png", "webp"] = "webp",
         scope: AccessScope | None = None,
     ) -> tuple[dict[str, Any], bytes, str]:
         if not page_id and not asset_id:

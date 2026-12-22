@@ -142,8 +142,28 @@ function Sync-LocalDatabasePassword {
   }
 }
 
+function Resolve-IngestionWorkers {
+  $configured = [Environment]::GetEnvironmentVariable('ACADMESS_INGESTION_WORKERS', 'Process')
+  if (-not $configured) { $configured = Get-LocalEnvValue 'ACADMESS_INGESTION_WORKERS' }
+  if ($configured) {
+    [Environment]::SetEnvironmentVariable('ACADMESS_INGESTION_WORKERS', $configured, 'Process')
+    Write-Host "Using configured ACADMESS_INGESTION_WORKERS=$configured"
+    return
+  }
+  $memBytes = 0L
+  try {
+    $rawMem = (docker info --format '{{.MemTotal}}' 2>$null | Out-String).Trim()
+    [void][int64]::TryParse($rawMem, [ref]$memBytes)
+  } catch {}
+  $workers = if ($memBytes -ge 8589934592) { '2' } else { '1' }
+  [Environment]::SetEnvironmentVariable('ACADMESS_INGESTION_WORKERS', $workers, 'Process')
+  $memGb = [math]::Round($memBytes / 1GB, 2)
+  Write-Host "Docker RAM: ${memGb} GB -> ACADMESS_INGESTION_WORKERS=$workers"
+}
+
 function Start-LocalServices {
   param([switch]$Build)
+  Resolve-IngestionWorkers
   Sync-LocalDatabasePassword
   $composeArgs = @('up','-d')
   if ($Build) { $composeArgs += '--build' }

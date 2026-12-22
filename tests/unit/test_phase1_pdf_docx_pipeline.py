@@ -154,7 +154,7 @@ def test_pdf_parser_maps_docling_items_tables_pictures_and_formulas(tmp_path: Pa
             return SimpleNamespace(document=dl_doc)
 
     parser = PdfParser(converter=StubConverter(), use_docling=True)
-    extracted = parser.parse(pdf_path, render_pages=False)
+    extracted = parser.parse(pdf_path, render_pages=False, deep_extraction=True)
 
     p1 = extracted.pages[0]
     assert p1.slide_title == "N-gram Overview"
@@ -195,9 +195,12 @@ def test_docx_parser_supports_rendered_pdf_and_native_fallback(tmp_path: Path) -
 
     pdf_parser = PdfParser(use_docling=False)
     docx_parser = DocxParser(pdf_parser=pdf_parser, renderer=WorkingRenderer())
-    rendered_doc = docx_parser.parse(docx_path, render_pages=True)
+    rendered_doc = docx_parser.parse(docx_path, render_pages=True, deep_extraction=True)
     assert rendered_doc.metadata_json["parser"] == "libreoffice+pdf"
     assert len(rendered_doc.pages) == 2
+
+    fast_doc = docx_parser.parse(docx_path, render_pages=True, deep_extraction=False)
+    assert fast_doc.metadata_json["parser"] == "python-docx-fallback"
 
     class FailingRenderer:
         def convert_to_pdf(self, _path: Path) -> bytes:
@@ -207,7 +210,7 @@ def test_docx_parser_supports_rendered_pdf_and_native_fallback(tmp_path: Path) -
             return []
 
     fallback_parser = DocxParser(pdf_parser=pdf_parser, renderer=FailingRenderer())
-    fallback_doc = fallback_parser.parse(docx_path, render_pages=True)
+    fallback_doc = fallback_parser.parse(docx_path, render_pages=True, deep_extraction=True)
     assert fallback_doc.metadata_json["parser"] == "python-docx-fallback"
     assert "docker not running" in str(fallback_doc.metadata_json["render_warning"])
     assert len(fallback_doc.pages) == 1
@@ -303,3 +306,52 @@ def test_ingestion_service_persists_pages_chunks_assets_and_deduplicates(tmp_pat
 
     res2 = service.ingest_file(session, pptx_path, subject_code="CS401", unit_order=1)
     assert res2.skipped is True
+
+
+def test_pdf_parser_pymupdf_first_gating_and_text_only_mode(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "digital.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page(width=612, height=792)
+    p1.insert_text((72, 90), "Lecture 2: N-gram Language Models and Smoothing", fontsize=16)
+    p2 = doc.new_page(width=612, height=792)
+    p2.insert_text((72, 90), "Perplexity Definition and Cross-Entropy Evaluation", fontsize=16)
+    doc.save(str(pdf_path))
+    doc.close()
+    calls: list[bool] = []
+
+    class TrackingParser(PdfParser):
+        def _run_docling(self, pdf_bytes: bytes, source_name: str, *, do_ocr: bool = False):
+            calls.append(do_ocr)
+            return None
+
+    parser = TrackingParser(use_docling=True)
+
+    # Default (deep_extraction=False, parse_images=True) skips Docling on digital PDF
+    fast_doc = parser.parse(pdf_path, render_pages=True, parse_images=True, deep_extraction=False)
+    assert calls == []
+    assert fast_doc.pages[0].rendered_image_bytes is not None
+
+    # Text-only + deep_extraction=False skips Docling, rendering, and visuals
+    text_doc = parser.parse(pdf_path, render_pages=True, parse_images=False, deep_extraction=False)
+    assert calls == []
+    assert text_doc.pages[0].rendered_image_bytes is None
+    assert text_doc.pages[1].has_visuals is False
+
+    # Deep extraction on digital PDF runs Docling with do_ocr=False
+    parser.parse(pdf_path, render_pages=False, parse_images=True, deep_extraction=True)
+    assert calls == [False]
+
+    # Scanned-like PDF triggers do_ocr=True when parse_images=True
+    scanned_path = tmp_path / "scanned.pdf"
+    sdoc = fitz.open()
+    spage = sdoc.new_page(width=400, height=400)
+    shape = spage.new_shape()
+    shape.draw_rect(fitz.Rect(20, 20, 200, 200))
+    shape.finish(color=(0, 0, 0))
+    shape.commit()
+    sdoc.save(str(scanned_path))
+    sdoc.close()
+
+    calls.clear()
+    parser.parse(scanned_path, render_pages=False, parse_images=True, deep_extraction=False)
+    assert calls == [True]

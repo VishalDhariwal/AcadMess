@@ -782,7 +782,7 @@ class RetrievalService:
         for key, score in rrf_scores.items():
             merged[key].rrf_score = score
 
-        ranked = sorted(merged.values(), key=lambda c: c.rrf_score, reverse=True)[:25]
+        ranked = sorted(merged.values(), key=lambda c: c.rrf_score, reverse=True)[:13]
 
         ambiguous: list[Any] = []
         if not scoped_to_subject:

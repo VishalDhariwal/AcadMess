@@ -318,6 +318,14 @@ def render_modals(
         <input type="checkbox" id="modal-upload-publish" name="is_published" value="true" />
         Publish immediately (unchecked = staged as Draft for review)
       </label>
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+        <input type="checkbox" id="modal-upload-text-only" name="text_only" value="true" />
+        Text only (skip images &amp; OCR for faster processing)
+      </label>
+      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+        <input type="checkbox" id="modal-upload-deep" name="deep_extraction" value="true" />
+        Deep understanding extraction (tables, layout &amp; equations &mdash; slower)
+      </label>
       <div id="modal-upload-queue"
         style="display:none;margin-top:12px;max-height:190px;overflow-y:auto;
                border:1px solid var(--border);border-radius:10px;padding:8px 10px;
@@ -955,6 +963,10 @@ if (modalUploadForm) {{
       fd.set('doc_type', baseFd.get('doc_type') || 'slides');
       fd.set('doc_order', String(baseOrder + idx));
       fd.set('async_mode', 'true');
+      const textOnly = baseFd.has('text_only');
+      fd.set('parse_images', textOnly ? 'false' : 'true');
+      fd.set('render_pages', textOnly ? 'false' : 'true');
+      fd.set('deep_extraction', baseFd.has('deep_extraction') ? 'true' : 'false');
       if (uniVal) fd.set('university', uniVal);
       if (baseFd.get('unit_order')) fd.set('unit_order', baseFd.get('unit_order'));
       if (isVer && baseFd.get('parent_document_id')) {{

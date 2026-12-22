@@ -169,7 +169,26 @@ sync_database_password() {
   }
 }
 
+detect_ingestion_workers() {
+  local configured mem_bytes mem_gb
+  configured="$(local_env_value ACADMESS_INGESTION_WORKERS)"
+  if [[ -n "$configured" ]]; then
+    export ACADMESS_INGESTION_WORKERS="$configured"
+    echo "Using configured ACADMESS_INGESTION_WORKERS=$ACADMESS_INGESTION_WORKERS"
+    return
+  fi
+  mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
+  if [[ "$mem_bytes" =~ ^[0-9]+$ ]] && (( mem_bytes >= 8589934592 )); then
+    export ACADMESS_INGESTION_WORKERS=2
+  else
+    export ACADMESS_INGESTION_WORKERS=1
+  fi
+  mem_gb="$(awk "BEGIN { printf \"%.2f\", ${mem_bytes:-0} / 1073741824 }")"
+  echo "Docker RAM: ${mem_gb} GB -> ACADMESS_INGESTION_WORKERS=${ACADMESS_INGESTION_WORKERS}"
+}
+
 start_services() {
+  detect_ingestion_workers
   sync_database_password
   compose_tunnel up -d "$@"
 }

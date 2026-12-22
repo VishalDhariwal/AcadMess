@@ -146,6 +146,8 @@ class IngestionService:
         source_filename: str | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
         embed: bool = True,
         force: bool = False,
     ) -> IngestionResult:
@@ -368,10 +370,13 @@ class IngestionService:
                 ext,
                 file_path,
                 title=doc_title,
-                render_pages=render_pages,
+                render_pages=render_pages and parse_images,
                 strict_render=strict_render,
+                parse_images=parse_images,
+                deep_extraction=deep_extraction,
             )
-            self.vision_enricher.enrich_document(extracted)
+            if parse_images:
+                self.vision_enricher.enrich_document(extracted)
             doc.source_mime_type = extracted.source_mime_type
             doc.total_pages = len(extracted.pages)
             doc.metadata_json = extracted.metadata_json
@@ -541,6 +546,8 @@ class IngestionService:
         title: str,
         render_pages: bool,
         strict_render: bool,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
     ) -> ExtractedDocument:
         if ext == ".pptx":
             return self.pptx_parser.parse(  # type: ignore[attr-defined]
@@ -548,18 +555,23 @@ class IngestionService:
                 title=title,
                 render_slides=render_pages,
                 strict_render=strict_render,
+                parse_images=parse_images,
             )
         if ext == ".pdf":
             return self.pdf_parser.parse(  # type: ignore[attr-defined]
                 file_path,
                 title=title,
                 render_pages=render_pages,
+                parse_images=parse_images,
+                deep_extraction=deep_extraction,
             )
         return self.docx_parser.parse(  # type: ignore[attr-defined]
             file_path,
             title=title,
             render_pages=render_pages,
             strict_render=strict_render,
+            parse_images=parse_images,
+            deep_extraction=deep_extraction,
         )
 
     @staticmethod

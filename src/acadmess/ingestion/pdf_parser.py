@@ -2,6 +2,7 @@
 
 import io
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -70,25 +71,35 @@ class PdfParser:
         max_pages: int = 1000,
     ) -> None:
         self._converter = converter
+        self._converter_no_ocr: Any | None = None
+        self._converter_ocr: Any | None = None
+        self._docling_lock = threading.Lock()
         self.use_docling = use_docling
         self.max_pages = max_pages
 
-    def _get_converter(self) -> Any:
-        if self._converter is None:
+    def _get_converter(self, *, do_ocr: bool = True) -> Any:
+        if self._converter is not None:
+            return self._converter
+        cached = self._converter_ocr if do_ocr else self._converter_no_ocr
+        if cached is None:
             from docling.datamodel.base_models import InputFormat
             from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
             from docling.document_converter import DocumentConverter, PdfFormatOption
 
             pipeline_opts = PdfPipelineOptions(
                 do_table_structure=True,
-                do_ocr=True,
-                generate_picture_images=True,
+                do_ocr=do_ocr,
+                generate_picture_images=False,
                 ocr_options=RapidOcrOptions(backend="onnxruntime"),
             )
-            self._converter = DocumentConverter(
+            cached = DocumentConverter(
                 format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_opts)}
             )
-        return self._converter
+            if do_ocr:
+                self._converter_ocr = cached
+            else:
+                self._converter_no_ocr = cached
+        return cached
 
     def parse(
         self,
@@ -96,12 +107,16 @@ class PdfParser:
         *,
         title: str | None = None,
         render_pages: bool = True,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
     ) -> ExtractedDocument:
         return self.parse_bytes(
             file_path.read_bytes(),
             title=title or file_path.stem,
             source_mime_type=PDF_MIME_TYPE,
             render_pages=render_pages,
+            parse_images=parse_images,
+            deep_extraction=deep_extraction,
             source_name=file_path.name,
         )
 
@@ -112,6 +127,8 @@ class PdfParser:
         title: str,
         source_mime_type: str = PDF_MIME_TYPE,
         render_pages: bool = True,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
         source_name: str = "document.pdf",
     ) -> ExtractedDocument:
         fitz_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -120,27 +137,67 @@ class PdfParser:
                 raise ValueError("Encrypted PDFs are not supported.")
             if len(fitz_doc) > self.max_pages:
                 raise ValueError(f"PDF exceeds the {self.max_pages}-page processing limit.")
-            rendered_images = render_pdf_bytes_to_images(pdf_bytes) if render_pages else []
-            docling_doc = self._run_docling(pdf_bytes, source_name)
+
+            page_precheck: list[dict[str, Any]] = []
+            any_scanned = False
+            for fitz_page in fitz_doc:
+                pymupdf_text = normalize_whitespace(fitz_page.get_text("text"))
+                drawings = fitz_page.get_drawings()
+                drawing_count = len(drawings)
+                drawing_item_count = sum(len(d.get("items", ())) for d in drawings)
+                embedded_img_count = len(fitz_page.get_images(full=True))
+                scanned_like = len(pymupdf_text) < 25 and (
+                    embedded_img_count > 0 or drawing_item_count > 0
+                )
+                any_scanned = any_scanned or scanned_like
+                page_precheck.append(
+                    {
+                        "pymupdf_text": pymupdf_text,
+                        "drawing_count": drawing_count,
+                        "drawing_item_count": drawing_item_count,
+                        "embedded_img_count": embedded_img_count,
+                        "scanned_like": scanned_like,
+                    }
+                )
+
+            effective_render = render_pages and parse_images
+            rendered_images = (
+                render_pdf_bytes_to_images(pdf_bytes) if effective_render else []
+            )
+            should_run_docling = self.use_docling and (
+                deep_extraction or (parse_images and any_scanned)
+            )
+            docling_doc = (
+                self._run_docling(
+                    pdf_bytes, source_name, do_ocr=(parse_images and any_scanned)
+                )
+                if should_run_docling
+                else None
+            )
             return self._build_extracted_document(
                 fitz_doc=fitz_doc,
                 docling_doc=docling_doc,
                 rendered_images=rendered_images,
                 title=title,
                 source_mime_type=source_mime_type,
+                parse_images=parse_images,
+                page_precheck=page_precheck,
             )
         finally:
             fitz_doc.close()
 
-    def _run_docling(self, pdf_bytes: bytes, source_name: str) -> DoclingDocument | None:
+    def _run_docling(
+        self, pdf_bytes: bytes, source_name: str, *, do_ocr: bool = False
+    ) -> DoclingDocument | None:
         if not self.use_docling:
             return None
         try:
             from docling.datamodel.base_models import DocumentStream
 
-            converter = self._get_converter()
+            converter = self._get_converter(do_ocr=do_ocr)
             stream = DocumentStream(name=source_name, stream=io.BytesIO(pdf_bytes))
-            result = converter.convert(stream)
+            with self._docling_lock:
+                result = converter.convert(stream)
             return result.document
         except Exception as exc:
             logger.warning("Docling conversion failed; falling back to PyMuPDF: %s", exc)
@@ -154,6 +211,8 @@ class PdfParser:
         rendered_images: list[bytes],
         title: str,
         source_mime_type: str,
+        parse_images: bool = True,
+        page_precheck: list[dict[str, Any]] | None = None,
     ) -> ExtractedDocument:
         page_count = len(fitz_doc)
         per_page_md: dict[int, list[str]] = {p: [] for p in range(1, page_count + 1)}
@@ -203,25 +262,26 @@ class PdfParser:
                         per_page_md[page_no].append(md_table)
                         per_page_raw[page_no].append(md_table)
                 elif isinstance(item, PictureItem):
-                    crop_bytes = _crop_pdf_region(fitz_page, bbox_dict) if bbox_dict else None
-                    if crop_bytes is not None:
-                        per_page_assets[page_no].append(
-                            ExtractedAsset(
-                                asset_index=len(per_page_assets[page_no]),
-                                asset_type="diagram",
-                                title=per_page_titles.get(page_no),
-                                image_bytes=crop_bytes,
-                                image_ext="png",
-                                bbox_json=bbox_dict,
-                                confidence="unverified",
+                    if parse_images and bbox_dict:
+                        crop_bytes = _crop_pdf_region(fitz_page, bbox_dict)
+                        if crop_bytes is not None:
+                            per_page_assets[page_no].append(
+                                ExtractedAsset(
+                                    asset_index=len(per_page_assets[page_no]),
+                                    asset_type="diagram",
+                                    title=per_page_titles.get(page_no),
+                                    image_bytes=crop_bytes,
+                                    image_ext="png",
+                                    bbox_json=bbox_dict,
+                                    confidence="unverified",
+                                )
                             )
-                        )
                 elif isinstance(item, TextItem):
                     label = getattr(item, "label", None)
                     text = normalize_whitespace(item.text)
                     if label == DocItemLabel.FORMULA:
                         per_page_equations[page_no] = True
-                        if bbox_dict:
+                        if parse_images and bbox_dict:
                             crop_bytes = _crop_pdf_region(fitz_page, bbox_dict)
                             if crop_bytes is not None:
                                 per_page_assets[page_no].append(
@@ -246,12 +306,23 @@ class PdfParser:
         pages: list[ExtractedPage] = []
         for idx in range(page_count):
             page_no = idx + 1
-            fitz_page = fitz_doc[idx]
-            pymupdf_text = normalize_whitespace(fitz_page.get_text("text"))
-            drawings = fitz_page.get_drawings()
-            drawing_count = len(drawings)
-            drawing_item_count = sum(len(d.get("items", ())) for d in drawings)
-            embedded_img_count = len(fitz_page.get_images(full=True))
+            if page_precheck is not None and idx < len(page_precheck):
+                info = page_precheck[idx]
+                pymupdf_text = info["pymupdf_text"]
+                drawing_count = info["drawing_count"]
+                drawing_item_count = info["drawing_item_count"]
+                embedded_img_count = info["embedded_img_count"]
+                scanned_like = info["scanned_like"]
+            else:
+                fitz_page = fitz_doc[idx]
+                pymupdf_text = normalize_whitespace(fitz_page.get_text("text"))
+                drawings = fitz_page.get_drawings()
+                drawing_count = len(drawings)
+                drawing_item_count = sum(len(d.get("items", ())) for d in drawings)
+                embedded_img_count = len(fitz_page.get_images(full=True))
+                scanned_like = len(pymupdf_text) < 25 and (
+                    embedded_img_count > 0 or drawing_item_count > 0
+                )
 
             raw_text = "\n\n".join(per_page_raw[page_no]).strip() or pymupdf_text
             clean_md = "\n\n".join(per_page_md[page_no]).strip() or pymupdf_text
@@ -263,13 +334,13 @@ class PdfParser:
                     slide_title = first_line
 
             tables = per_page_tables[page_no]
-            assets = per_page_assets[page_no]
+            assets = per_page_assets[page_no] if parse_images else []
             has_equations = per_page_equations[page_no]
             has_tables = len(tables) > 0
             has_vector_diagram = drawing_item_count >= 15
-            has_visuals = len(assets) > 0 or embedded_img_count > 0 or has_vector_diagram
-            scanned_like = len(pymupdf_text) < 25 and (
-                embedded_img_count > 0 or drawing_item_count > 0
+            has_visuals = (
+                parse_images
+                and (len(assets) > 0 or embedded_img_count > 0 or has_vector_diagram)
             )
 
             visual_score = (

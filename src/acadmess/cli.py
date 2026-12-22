@@ -228,6 +228,16 @@ def ingest_file(
     no_render: Annotated[
         bool, typer.Option("--no-render", help="Skip slide/page image rendering")
     ] = False,
+    text_only: Annotated[
+        bool, typer.Option("--text-only", help="Skip image parsing, rendering, and OCR")
+    ] = False,
+    deep: Annotated[
+        bool,
+        typer.Option(
+            "--deep",
+            help="Use Docling deep layout/table/equation extraction for PDFs and DOCX",
+        ),
+    ] = False,
     no_embed: Annotated[
         bool, typer.Option("--no-embed", help="Skip computing vector embeddings during ingestion")
     ] = False,
@@ -246,7 +256,9 @@ def ingest_file(
             doc_type=doc_type,
             doc_order=doc_order,
             title=title,
-            render_pages=not no_render,
+            render_pages=not (no_render or text_only),
+            parse_images=not text_only,
+            deep_extraction=deep,
             embed=not no_embed,
             force=force,
         )

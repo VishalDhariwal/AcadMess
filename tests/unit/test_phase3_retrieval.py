@@ -264,3 +264,50 @@ def test_embedding_indexer_skips_empty_visual_assets_and_embeds_ready_rows() -> 
     assert asset_empty.embedding is None
     assert asset_described.embedding == [0.1, 0.2, 0.3]
     assert classify_evidence_strength([], reranker_active=False) == "none"
+
+
+def test_retrieval_service_limits_rerank_pool_to_13() -> None:
+    seen_counts: list[int] = []
+
+    class _CountingReranker:
+        is_active = True
+
+        def score_pairs(self, _query: str, texts: list[str]) -> list[float]:
+            seen_counts.append(len(texts))
+            return [0.9 for _ in texts]
+
+    cands = [
+        SearchCandidate(
+            candidate_key=f"chunk:{i}",
+            source_kind="chunk",
+            item_id=uuid.uuid4(),
+            citation=_make_citation("CS401", "NLP", "Lec 1", i + 1),
+            snippet=f"Passages {i}",
+            scoring_text=f"Passages {i}",
+            dense_score=0.9 - i * 0.01,
+        )
+        for i in range(25)
+    ]
+
+    class _StubStore:
+        def fetch_material_candidates(self, *_args, **_kw):
+            return cands, []
+
+        def fetch_visual_candidates(self, *_args, **_kw):
+            return [], []
+
+    class _StubSess:
+        def scalar(self, _stmt):
+            return None
+
+    svc = RetrievalService(
+        embedding_provider=type(
+            "_E",
+            (),
+            {"model_name": "bge", "dimension": 3, "embed_query": lambda *_: [0.1, 0.2, 0.3]},
+        )(),
+        reranker_provider=_CountingReranker(),
+        candidate_store=_StubStore(),
+    )
+    svc.search_materials(_StubSess(), "test query", limit=8)
+    assert seen_counts == [13]

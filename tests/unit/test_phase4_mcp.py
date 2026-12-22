@@ -311,13 +311,13 @@ async def test_mcp_tools_execute_end_to_end_and_return_images(tmp_path: Path) ->
     )
     assert len(related_payload["pages"]) == 2
 
-    # Full rendered slide (WebP stored on disk -> converted to PNG for universal MCP compatibility)
+    # Full rendered slide (defaults to stored WebP to avoid CPU re-encoding)
     img_res = await mcp.call_tool("get_slide_image", {"page_id": str(page1_id)})
     img_blocks = img_res[0] if isinstance(img_res, tuple) else img_res
     assert isinstance(img_blocks[0], TextContent)
     assert isinstance(img_blocks[1], ImageContent)
-    assert img_blocks[1].mimeType == "image/png"
-    assert base64.b64decode(img_blocks[1].data).startswith(b"\x89PNG")
+    assert img_blocks[1].mimeType == "image/webp"
+    assert base64.b64decode(img_blocks[1].data).startswith(b"RIFF")
 
     # Cropped asset image
     crop_res = await mcp.call_tool(

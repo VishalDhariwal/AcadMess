@@ -43,6 +43,8 @@ class QueuedIngestionTask:
     workspace_id: uuid.UUID | None = None
     uploaded_by_user_id: uuid.UUID | None = None
     render_pages: bool = True
+    parse_images: bool = True
+    deep_extraction: bool = False
     embed: bool = True
     force: bool = True
     quota_reserved: bool = False
@@ -67,6 +69,8 @@ class QueuedIngestionTask:
                 str(self.uploaded_by_user_id) if self.uploaded_by_user_id else None
             ),
             "render_pages": self.render_pages,
+            "parse_images": self.parse_images,
+            "deep_extraction": self.deep_extraction,
             "embed": self.embed,
             "force": self.force,
             "quota_reserved": self.quota_reserved,
@@ -100,6 +104,8 @@ class QueuedIngestionTask:
                 else None
             ),
             render_pages=bool(value.get("render_pages", True)),
+            parse_images=bool(value.get("parse_images", True)),
+            deep_extraction=bool(value.get("deep_extraction", False)),
             embed=bool(value.get("embed", True)),
             force=bool(value.get("force", True)),
             quota_reserved=bool(value.get("quota_reserved", False)),
@@ -220,12 +226,47 @@ class IngestionWorker:
 
     def run_forever(self, *, poll_interval_seconds: float = 2.0) -> None:
         """Poll PostgreSQL and process queued documents outside the public web process."""
+        import threading
+
+        interval = max(0.1, poll_interval_seconds)
+        if self._max_workers <= 1:
+            try:
+                while True:
+                    if not self.process_next_queued():
+                        time.sleep(interval)
+            except KeyboardInterrupt:
+                logger.info("Ingestion worker stopping after interrupt.")
+            return
+
+        stop_event = threading.Event()
+
+        def _worker_loop() -> None:
+            while not stop_event.is_set():
+                try:
+                    if not self.process_next_queued():
+                        stop_event.wait(interval)
+                except Exception:
+                    logger.exception("Ingestion worker loop error; retrying.")
+                    stop_event.wait(interval)
+
+        threads = [
+            threading.Thread(
+                target=_worker_loop,
+                name=f"acadmess-ext-ingest-{idx}",
+                daemon=True,
+            )
+            for idx in range(self._max_workers)
+        ]
+        for thread in threads:
+            thread.start()
         try:
-            while True:
-                if not self.process_next_queued():
-                    time.sleep(max(0.1, poll_interval_seconds))
+            while any(thread.is_alive() for thread in threads):
+                time.sleep(0.5)
         except KeyboardInterrupt:
             logger.info("Ingestion worker stopping after interrupt.")
+            stop_event.set()
+            for thread in threads:
+                thread.join(timeout=5.0)
 
     def _run_task(self, task: QueuedIngestionTask) -> None:
         try:
@@ -263,7 +304,9 @@ class IngestionWorker:
                         existing_document_id=task.document_id,
                         existing_job_id=task.job_id,
                         source_filename=task.source_filename,
-                        render_pages=task.render_pages,
+                        render_pages=task.render_pages and task.parse_images,
+                        parse_images=task.parse_images,
+                        deep_extraction=task.deep_extraction,
                         embed=task.embed,
                         force=task.force,
                     )

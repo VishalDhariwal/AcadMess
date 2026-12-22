@@ -89,6 +89,7 @@ class PptxParser:
         title: str | None = None,
         render_slides: bool = True,
         strict_render: bool = False,
+        parse_images: bool = True,
     ) -> ExtractedDocument:
         prs = Presentation(str(file_path))
         if len(prs.slides) > self.max_pages:
@@ -98,7 +99,7 @@ class PptxParser:
 
         rendered_images: list[bytes] = []
         render_warning: str | None = None
-        if render_slides and self.renderer is not None:
+        if render_slides and parse_images and self.renderer is not None:
             try:
                 pdf_bytes = self.renderer.convert_to_pdf(file_path)
                 rendered_images = self.renderer.render_pdf_pages(pdf_bytes)
@@ -154,20 +155,21 @@ class PptxParser:
                         raw_blocks.append(md_table)
 
                 if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                    img = shape.image
-                    ext = img.ext.lower() if img.ext else "png"
-                    assets.append(
-                        ExtractedAsset(
-                            asset_index=len(assets),
-                            asset_type="image",
-                            title=slide_title,
-                            description="",
-                            image_bytes=img.blob,
-                            image_ext=ext,
-                            bbox_json=_shape_bbox_dict(shape, slide_width, slide_height),
-                            confidence="unverified",
+                    if parse_images:
+                        img = shape.image
+                        ext = img.ext.lower() if img.ext else "png"
+                        assets.append(
+                            ExtractedAsset(
+                                asset_index=len(assets),
+                                asset_type="image",
+                                title=slide_title,
+                                description="",
+                                image_bytes=img.blob,
+                                image_ext=ext,
+                                bbox_json=_shape_bbox_dict(shape, slide_width, slide_height),
+                                confidence="unverified",
+                            )
                         )
-                    )
                 elif shape.has_chart or shape.shape_type in (
                     MSO_SHAPE_TYPE.CHART,
                     MSO_SHAPE_TYPE.EMBEDDED_OLE_OBJECT,

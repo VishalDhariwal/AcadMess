@@ -93,6 +93,11 @@ def test_pptx_parser_extracts_title_bullets_table_notes_and_image(tmp_path: Path
     assert len(p2_page.assets) == 1
     assert p2_page.assets[0].image_bytes.startswith(b"\x89PNG")
 
+    text_only = parser.parse(pptx_path, render_slides=True, parse_images=False)
+    assert text_only.pages[0].rendered_image_bytes is None
+    assert text_only.pages[1].assets == []
+    assert text_only.pages[1].has_tables is True
+
 
 def test_chunk_page_preserves_page_context_and_speaker_notes() -> None:
     page = ExtractedPage(

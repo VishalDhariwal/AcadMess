@@ -28,6 +28,8 @@ class PdfBytesParser(Protocol):
         title: str,
         source_mime_type: str,
         render_pages: bool = True,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
     ) -> ExtractedDocument:
         """Parse PDF bytes into an ExtractedDocument."""
         ...
@@ -51,11 +53,13 @@ class DocxParser:
         title: str | None = None,
         render_pages: bool = True,
         strict_render: bool = False,
+        parse_images: bool = True,
+        deep_extraction: bool = False,
     ) -> ExtractedDocument:
         doc_title = title or file_path.stem
         render_warning: str | None = None
 
-        if render_pages and self.renderer is not None:
+        if render_pages and parse_images and deep_extraction and self.renderer is not None:
             try:
                 pdf_bytes = self.renderer.convert_to_pdf(file_path)
                 extracted = self.pdf_parser.parse_bytes(
@@ -63,6 +67,8 @@ class DocxParser:
                     title=doc_title,
                     source_mime_type=DOCX_MIME_TYPE,
                     render_pages=True,
+                    parse_images=True,
+                    deep_extraction=True,
                 )
                 extracted.metadata_json["parser"] = "libreoffice+pdf"
                 return extracted

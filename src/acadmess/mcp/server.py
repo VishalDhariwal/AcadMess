@@ -169,7 +169,7 @@ def create_mcp_server(
     def get_slide_image(
         page_id: str | None = None,
         asset_id: str | None = None,
-        output_format: Literal["png", "webp"] = "png",
+        output_format: Literal["png", "webp"] = "webp",
     ) -> list[TextContent | ImageContent]:
         """Fetch rendered image of a full slide (`page_id`) or cropped visual (`asset_id`)."""
         meta, image_bytes, mime_type = handler.get_slide_image(
