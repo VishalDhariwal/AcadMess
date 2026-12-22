@@ -10,14 +10,13 @@ BACKUP_DIR="$ROOT_DIR/backups"
 
 compose() {
   env -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
-    -f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/docker-compose.local.yml" "$@"
+    -f "$ROOT_DIR/docker-compose.yml" "$@"
 }
 
 compose_tunnel() {
   if [[ -f "$TUNNEL_ENV" ]]; then
     env -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB docker compose --project-directory "$ROOT_DIR" -p acadmess-local --profile database --profile app --env-file "$ENV_FILE" \
-      --env-file "$TUNNEL_ENV" -f "$ROOT_DIR/docker-compose.yml" \
-      -f "$ROOT_DIR/docker-compose.local.yml" "$@"
+      --env-file "$TUNNEL_ENV" -f "$ROOT_DIR/docker-compose.yml" "$@"
   else
     compose "$@"
   fi
@@ -383,7 +382,7 @@ Add this entry to Claude Desktop's claude_desktop_config.json under mcpServers:
 {
   "acadmess-local": {
     "command": "docker",
-    "args": ["compose", "--project-directory", "$ROOT_DIR", "-p", "acadmess-local", "--env-file", "$ENV_FILE", "-f", "$ROOT_DIR/docker-compose.yml", "-f", "$ROOT_DIR/docker-compose.local.yml", "exec", "-T", "acadmess", "acadmess", "mcp", "serve", "--transport", "stdio", "--user-email", "$email"]
+    "args": ["compose", "--project-directory", "$ROOT_DIR", "-p", "acadmess-local", "--env-file", "$ENV_FILE", "-f", "$ROOT_DIR/docker-compose.yml", "exec", "-T", "acadmess", "acadmess", "mcp", "serve", "--transport", "stdio", "--user-email", "$email"]
   }
 }
 EOF

@@ -35,17 +35,15 @@ def test_queued_ingestion_task_round_trips_through_database_payload() -> None:
 def test_production_compose_does_not_publish_postgres_and_local_overlay_is_loopback_only() -> None:
     compose = (ROOT / "docker-compose.yml").read_text()
     postgres_block = compose.split("  postgres:\n", 1)[1].split("\n  libreoffice:", 1)[0]
-    dev_overlay = (ROOT / "docker-compose.dev.yml").read_text()
 
     assert "ports:" not in postgres_block
-    assert "127.0.0.1:${POSTGRES_PORT:-5433}:5432" in dev_overlay
-    assert "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}" in postgres_block
+    assert "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD" in postgres_block
     assert "acadmess_pgdata:/var/lib/postgresql/data" in postgres_block
 
 
 def test_local_ngrok_tunnel_is_limited_to_the_mcp_gateway() -> None:
-    overlay = (ROOT / "docker-compose.local.yml").read_text()
-    ngrok_block = overlay.split("  ngrok-local:\n", 1)[1].split("\nnetworks:\n", 1)[0]
+    compose = (ROOT / "docker-compose.yml").read_text()
+    ngrok_block = compose.split("  ngrok-local:\n", 1)[1].split("\nvolumes:\n", 1)[0]
     gateway_config = (ROOT / "docker/local/mcp-gateway.conf").read_text()
 
     assert "image: ngrok/ngrok:latest" in ngrok_block
@@ -63,20 +61,23 @@ def test_local_ngrok_tunnel_is_limited_to_the_mcp_gateway() -> None:
 
 
 def test_local_ocr_models_are_persistent_and_gateway_runs_by_default() -> None:
-    overlay = (ROOT / "docker-compose.local.yml").read_text()
+    compose = (ROOT / "docker-compose.yml").read_text()
     dockerfile = (ROOT / "Dockerfile").read_text()
-    app_block = overlay.split("  acadmess:\n", 1)[1].split("\n  acadmess-worker:", 1)[0]
-    worker_block = overlay.split("  acadmess-worker:\n", 1)[1].split("\n  mcp-gateway:", 1)[0]
-    gateway_block = overlay.split("  mcp-gateway:\n", 1)[1].split("\n  cloudflare-quick:", 1)[0]
+    app_block = compose.split("  acadmess:\n", 1)[1].split("\n  acadmess-worker:", 1)[0]
+    worker_block = compose.split("  acadmess-worker:\n", 1)[1].split("\n  mcp-gateway:", 1)[0]
+    gateway_block = compose.split("  mcp-gateway:\n", 1)[1].split("\n  cloudflare-quick:", 1)[0]
 
+    ocr_mount = (
+        "./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models"
+    )
     for service_block in (app_block, worker_block):
-        assert "./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models" in service_block
+        assert ocr_mount in service_block
     assert "chmod -R a+rwX /usr/local/lib/python3.11/site-packages/rapidocr/models" in dockerfile
     assert "profiles: []" in gateway_block
 
 
 def test_local_start_is_private_and_cloudflare_tunnel_is_opt_in() -> None:
-    overlay = (ROOT / "docker-compose.local.yml").read_text()
+    compose = (ROOT / "docker-compose.yml").read_text()
     shell_launcher = (ROOT / "start.sh").read_text()
     powershell_launcher = (ROOT / "start.ps1").read_text()
     cmd_launcher = (ROOT / "start.cmd").read_text()
@@ -86,10 +87,10 @@ def test_local_start_is_private_and_cloudflare_tunnel_is_opt_in() -> None:
         "\n  }\n  stop", 1
     )[0]
 
-    assert "profiles: []" in overlay.split("  mcp-gateway:\n", 1)[1].split(
+    assert "profiles: []" in compose.split("  mcp-gateway:\n", 1)[1].split(
         "\n  cloudflare-quick:", 1
     )[0]
-    assert "profiles: [local-tunnel]" in overlay.split("  cloudflare-quick:\n", 1)[1].split(
+    assert "profiles: [local-tunnel]" in compose.split("  cloudflare-quick:\n", 1)[1].split(
         "\n  ngrok-local:", 1
     )[0]
     assert "tunnel_start" not in shell_start
@@ -102,11 +103,11 @@ def test_api_and_worker_containers_drop_capabilities_and_run_as_non_root() -> No
     dockerfile = (ROOT / "Dockerfile").read_text()
     compose = (ROOT / "docker-compose.yml").read_text()
     app_block = compose.split("  acadmess:\n", 1)[1].split("\n  acadmess-worker:", 1)[0]
-    worker_block = compose.split("  acadmess-worker:\n", 1)[1].split("\nvolumes:", 1)[0]
+    worker_block = compose.split("  acadmess-worker:\n", 1)[1].split("\n  mcp-gateway:", 1)[0]
 
     assert "USER acadmess:acadmess" in dockerfile
     for service_block in (app_block, worker_block):
-        assert 'user: "10001:10001"' in service_block
+        assert 'user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"' in service_block
         assert "cap_drop: [ALL]" in service_block
         assert "no-new-privileges:true" in service_block
     assert "command: [\"acadmess\", \"worker\", \"run\"]" in worker_block

@@ -1,6 +1,5 @@
-"""Storage backends for original documents and rendered assets."""
+"""Storage backend abstractions and local filesystem implementation."""
 
-from acadmess.storage.azure_blob import AzureBlobStorage
 from acadmess.storage.base import (
     StorageBackend,
     asset_image_key,
@@ -11,7 +10,6 @@ from acadmess.storage.factory import build_storage_backend
 from acadmess.storage.local import LocalFilesystemStorage
 
 __all__ = [
-    "AzureBlobStorage",
     "LocalFilesystemStorage",
     "StorageBackend",
     "asset_image_key",

@@ -110,13 +110,13 @@ function Invoke-ComposeCommand {
 }
 function Invoke-Compose {
   param([string[]]$ComposeArgs, [string]$InputText = $null)
-  $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'-f',(Join-Path $Root 'docker-compose.yml'),'-f',(Join-Path $Root 'docker-compose.local.yml')) + $ComposeArgs
+  $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'-f',(Join-Path $Root 'docker-compose.yml')) + $ComposeArgs
   Invoke-ComposeCommand $invokeArgs $InputText
 }
 function Invoke-TunnelCompose {
   param([string[]]$ComposeArgs, [string]$InputText = $null)
   if (Test-Path $TunnelEnv) {
-    $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'--env-file',$TunnelEnv,'-f',(Join-Path $Root 'docker-compose.yml'),'-f',(Join-Path $Root 'docker-compose.local.yml')) + $ComposeArgs
+    $invokeArgs = @('--project-directory',$Root,'-p','acadmess-local','--profile','database','--profile','app','--env-file',$EnvFile,'--env-file',$TunnelEnv,'-f',(Join-Path $Root 'docker-compose.yml')) + $ComposeArgs
     Invoke-ComposeCommand $invokeArgs $InputText
   } else { Invoke-Compose $ComposeArgs $InputText }
 }
@@ -305,7 +305,7 @@ switch ($Command) {
     Ensure-Env
     if ($args.Count -lt 1 -or $args[0] -notmatch '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') { throw 'Usage: .\start.ps1 claude-config owner@example.com' }
     $email = $args[0]
-    $composeArgs = @('--project-directory',$Root,'-p','acadmess-local','--env-file',$EnvFile,'-f',(Join-Path $Root 'docker-compose.yml'),'-f',(Join-Path $Root 'docker-compose.local.yml'),'exec','-T','acadmess','acadmess','mcp','serve','--transport','stdio','--user-email',$email)
+    $composeArgs = @('--project-directory',$Root,'-p','acadmess-local','--env-file',$EnvFile,'-f',(Join-Path $Root 'docker-compose.yml'),'exec','-T','acadmess','acadmess','mcp','serve','--transport','stdio','--user-email',$email)
     $config = @{ mcpServers = @{ 'acadmess-local' = @{ command = 'docker'; args = @('compose') + $composeArgs } } }
     Write-Host 'Add this entry to Claude Desktop under mcpServers:'
     $config | ConvertTo-Json -Depth 8

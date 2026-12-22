@@ -1,12 +1,12 @@
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: acadmess-postgres
-    profiles: [database]
+    container_name: acadmess-local-postgres
+    profiles: []
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-acadmess}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate .env.local before starting}
       POSTGRES_DB: ${POSTGRES_DB:-acadmess}
     volumes:
       - acadmess_pgdata:/var/lib/postgresql/data
@@ -22,13 +22,19 @@ services:
     networks: [backend]
 
   libreoffice:
+    image: ${ACADMESS_LIBREOFFICE_IMAGE:-vi5ha1/acadmess-libreoffice:latest}
     build:
       context: ./docker/libreoffice
-    container_name: acadmess-libreoffice
+    container_name: acadmess-local-libreoffice
+    profiles: []
     restart: unless-stopped
-    user: "10001:10001"
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
+    environment:
+      HOME: /tmp
+      XDG_CONFIG_HOME: /tmp/.config
+      XDG_CACHE_HOME: /tmp/.cache
     volumes:
-      - ./data/render_tmp:/work
+      - ./local-data/render_tmp:/work
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -38,50 +44,54 @@ services:
     cpus: ${ACADMESS_RENDERER_CPU_LIMIT:-1.0}
     networks: [backend]
 
-  ngrok:
-    image: ngrok/ngrok:latest
-    container_name: acadmess-ngrok
-    profiles: [tunnel]
-    restart: unless-stopped
-    environment:
-      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
-    command: ["http", "${ACADMESS_NGROK_TARGET:-host.docker.internal:8080}", "--host-header=localhost:8080"]
-    ports:
-      - "127.0.0.1:4040:4040"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: acadmess-cloudflared
-    profiles: [cloudflare]
-    restart: unless-stopped
-    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
   acadmess:
+    image: ${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}
     build:
       context: .
-    container_name: acadmess-app
-    profiles: [app]
+    container_name: acadmess-local-app
+    profiles: []
     restart: unless-stopped
-    user: "10001:10001"
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      libreoffice:
+        condition: service_started
     env_file:
-      - path: .env
-        required: false
+      - .env.local
     environment:
-      ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
+      HOME: /app/data
+      ACADMESS_DEPLOYMENT_MODE: local
+      ACADMESS_ENV_MODE: dev
+      ACADMESS_ORG_MODE: "false"
+      ACADMESS_DEV_OWNER_MODE: "false"
+      ACADMESS_STDIO_OWNER_MODE: "false"
+      ACADMESS_ALLOW_SELF_SCOPE: "false"
+      ACADMESS_VISION_PROVIDER: noop
+      ACADMESS_STORAGE_BACKEND: local
+      ACADMESS_INGESTION_MODE: external
+      ACADMESS_INGESTION_WORKERS: ${ACADMESS_INGESTION_WORKERS:-1}
       ACADMESS_LIBREOFFICE_MODE: local
       ACADMESS_EMBEDDING_DEVICE: auto
-      ACADMESS_INGESTION_MODE: external
+      ACADMESS_PUBLIC_BASE_URL: ${ACADMESS_PUBLIC_BASE_URL:-http://localhost:8000}
+      ACADMESS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-acadmess}
+      ACADMESS_STORAGE_ROOT: /app/data/storage
+      ACADMESS_RENDER_TMP_DIR: /app/data/render_tmp
+      ACADMESS_DEFAULT_PERSONAL_MAX_STORAGE_BYTES: "0"
+      ACADMESS_DEFAULT_PERSONAL_MAX_DOCUMENTS: "0"
+      ACADMESS_DEFAULT_PERSONAL_MAX_PAGES: "0"
+      ACADMESS_MAX_UPLOAD_MB: "10240"
+      ACADMESS_MAX_REQUEST_BODY_MB: "10240"
+      ACADMESS_MAX_DOCUMENT_PAGES: "100000"
+      ACADMESS_MAX_QUEUED_INGESTION_JOBS: "10000"
       HF_HOME: /app/data/hf_cache
       TMPDIR: /tmp
     command: ["sh", "-c", "alembic upgrade head && exec acadmess api serve --host 0.0.0.0 --port 8080"]
     ports:
-      - "127.0.0.1:${ACADMESS_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${ACADMESS_HOST_PORT:-8000}:8080"
     volumes:
-      - ./data:/app/data
+      - ./local-data:/app/data
+      - ./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
       interval: 10s
@@ -92,31 +102,55 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=1g
-    networks: [backend, egress]
+    networks: [backend, egress, mcp_edge]
 
   acadmess-worker:
+    image: ${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}
     build:
       context: .
-    container_name: acadmess-worker
-    profiles: [app]
+    container_name: acadmess-local-worker
+    profiles: []
     restart: unless-stopped
-    user: "10001:10001"
+    user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
     env_file:
-      - path: .env
-        required: false
+      - .env.local
     environment:
-      ACADMESS_DATABASE_URL: ${ACADMESS_EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-acadmess}}
-      ACADMESS_LIBREOFFICE_MODE: local
+      HOME: /app/data
+      ACADMESS_DEPLOYMENT_MODE: local
+      ACADMESS_ENV_MODE: dev
+      ACADMESS_ORG_MODE: "false"
+      ACADMESS_DEV_OWNER_MODE: "false"
+      ACADMESS_STDIO_OWNER_MODE: "false"
+      ACADMESS_ALLOW_SELF_SCOPE: "false"
+      ACADMESS_VISION_PROVIDER: noop
+      ACADMESS_STORAGE_BACKEND: local
       ACADMESS_INGESTION_MODE: external
       ACADMESS_INGESTION_WORKERS: ${ACADMESS_INGESTION_WORKERS:-1}
+      ACADMESS_LIBREOFFICE_MODE: local
+      ACADMESS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-acadmess}
+      ACADMESS_STORAGE_ROOT: /app/data/storage
+      ACADMESS_RENDER_TMP_DIR: /app/data/render_tmp
+      ACADMESS_DEFAULT_PERSONAL_MAX_STORAGE_BYTES: "0"
+      ACADMESS_DEFAULT_PERSONAL_MAX_DOCUMENTS: "0"
+      ACADMESS_DEFAULT_PERSONAL_MAX_PAGES: "0"
+      ACADMESS_MAX_UPLOAD_MB: "10240"
+      ACADMESS_MAX_REQUEST_BODY_MB: "10240"
+      ACADMESS_MAX_DOCUMENT_PAGES: "100000"
+      ACADMESS_MAX_QUEUED_INGESTION_JOBS: "10000"
       HF_HOME: /app/data/hf_cache
       TMPDIR: /tmp
     command: ["acadmess", "worker", "run"]
     volumes:
-      - ./data:/app/data
+      - ./local-data:/app/data
+      - ./local-data/rapidocr_models:/usr/local/lib/python3.11/site-packages/rapidocr/models
     depends_on:
       acadmess:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -126,6 +160,56 @@ services:
     cpus: ${ACADMESS_INGESTION_CPU_LIMIT:-2.0}
     networks: [backend, egress]
 
+  mcp-gateway:
+    image: nginx:stable-alpine
+    container_name: acadmess-local-mcp-gateway
+    profiles: []
+    restart: unless-stopped
+    user: "101:101"
+    depends_on:
+      acadmess:
+        condition: service_healthy
+    volumes:
+      - ./docker/local/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/local/mcp-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${ACADMESS_GATEWAY_PORT:-8001}:8080"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m
+    networks: [backend, mcp_edge]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  cloudflare-quick:
+    image: cloudflare/cloudflared:latest
+    profiles: [local-tunnel]
+    container_name: acadmess-local-cloudflare-quick
+    restart: unless-stopped
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://mcp-gateway:8080"]
+    depends_on: [mcp-gateway]
+    networks: [mcp_edge, egress]
+
+  ngrok-local:
+    image: ngrok/ngrok:latest
+    profiles: [local-ngrok]
+    container_name: acadmess-local-ngrok
+    restart: unless-stopped
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    command: ["http", "mcp-gateway:8080", "--log=stdout", "--log-format=logfmt"]
+    depends_on:
+      mcp-gateway:
+        condition: service_started
+    networks: [mcp_edge, egress]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   acadmess_pgdata:
 
@@ -133,3 +217,5 @@ networks:
   backend:
     internal: true
   egress: {}
+  mcp_edge:
+    internal: true
