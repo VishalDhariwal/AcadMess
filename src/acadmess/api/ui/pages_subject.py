@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from acadmess.api.deps import PortalUiDep
 from acadmess.api.ui.components import esc, render_app_shell
 from acadmess.api.ui.data import PortalSnapshot, is_doc_published, load_portal_snapshot
-from acadmess.api.ui.icons import icon_book, icon_layers, icon_plus
+from acadmess.api.ui.icons import icon_book, icon_upload
 from acadmess.api.ui.pages_portal import _MATERIALS_FILTER_JS, _render_materials_card
 from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import CourseUnit, Document, Subject
@@ -105,64 +105,14 @@ def subject_detail_page(
             )
     if ctx.can_edit_courses:
         actions.append(
-            f'<button type="button" class="btn btn-outline" '
-            f'onclick="openModal(\'unit-modal\')">'
-            f"{icon_plus(15)}<span>Add Unit</span></button>"
+            f'<button type="button" class="btn btn-primary" '
+            f'data-subject-code="{esc(subj.code)}" '
+            f'data-university="{esc(subj.university)}" '
+            f'onclick="openUploadModalFromEl(this)">'
+            f"{icon_upload(15)}<span>Upload</span></button>"
         )
     actions.append('<a class="btn btn-outline" href="/app">&larr; Library</a>')
 
-    docs_by_unit: dict[uuid.UUID, int] = {}
-    for d in subj_docs:
-        if d.unit_id is not None:
-            docs_by_unit[d.unit_id] = docs_by_unit.get(d.unit_id, 0) + 1
-
-    unit_rows = "".join(
-        f"<tr>"
-        f"<td><span class='badge ver'>Unit {u.unit_order}</span></td>"
-        f"<td><strong>{esc(u.title)}</strong></td>"
-        f"<td style='color:var(--muted);'>{esc(u.summary or '—')}</td>"
-        f"<td>{docs_by_unit.get(u.id, 0)} docs</td>"
-        f"</tr>"
-        for u in units
-    ) or (
-        "<tr><td colspan='4' style='text-align:center;color:var(--muted);padding:18px;'>"
-        "No study units defined yet.</td></tr>"
-    )
-
-    unit_modal = ""
-    if ctx.can_edit_courses:
-        unit_modal = f"""
-<div class="modal-backdrop" id="unit-modal">
-  <div class="modal-card" style="max-width:440px;">
-    <div class="modal-hdr">
-      <h2 class="modal-title">Add Unit to {esc(subj.code)}</h2>
-      <button type="button" class="icon-btn" onclick="closeModal('unit-modal')">&times;</button>
-    </div>
-    <form id="subject-unit-form">
-      <label class="form-label">Unit Number</label>
-      <input class="form-input" type="number" name="unit_order" value="{len(units) + 1}"
-        min="1" required />
-      <label class="form-label">Unit Title</label>
-      <input class="form-input" name="title"
-        placeholder="Foundations &amp; Architecture" required />
-      <label class="form-label">Summary (optional)</label>
-      <textarea class="form-textarea" name="summary" rows="2"></textarea>
-      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
-        <button type="submit" class="btn btn-primary">Create Unit</button>
-        <button type="button" class="btn btn-outline"
-          onclick="closeModal('unit-modal')">Cancel</button>
-        <span id="unit-modal-status" class="status-msg"></span>
-      </div>
-    </form>
-  </div>
-</div>"""
-
-    add_unit_link = (
-        '<button type="button" class="text-action" onclick="openModal(\'unit-modal\')">'
-        "+ Add Unit</button>"
-        if ctx.can_edit_courses
-        else ""
-    )
     body_html = f"""
 <div style="font-size:0.83rem;color:var(--muted);margin-bottom:10px;">
   <a href="/app" style="color:var(--accent);font-weight:600;">Library</a>
@@ -183,49 +133,13 @@ def subject_detail_page(
   <div class="cta-row">{"".join(actions)}</div>
 </div>
 
-<div class="card card-pad">
-  <div class="section-hdr" style="margin-bottom:10px;">
-    <h2 class="section-title" style="display:flex;align-items:center;gap:8px;">
-      {icon_layers(17)} <span>Course Units ({len(units)})</span>
-    </h2>
-    {add_unit_link}
-  </div>
-  <div style="overflow-x:auto;">
-    <table class="data-table">
-      <thead><tr><th>Order</th><th>Title</th><th>Summary</th><th>Materials</th></tr></thead>
-      <tbody>{unit_rows}</tbody>
-    </table>
-  </div>
-</div>
-
 {_render_materials_card(
     ctx,
     scoped_snap,
     title=f"Subject Materials ({len(subj_docs)})",
     show_status_filter=ctx.include_unpublished,
 )}
-{unit_modal}
 """
-
-    unit_js = _MATERIALS_FILTER_JS + f"""
-document.getElementById('subject-unit-form')?.addEventListener('submit', async (e) => {{
-  e.preventDefault();
-  const st = document.getElementById('unit-modal-status');
-  const fd = new FormData(e.target);
-  const url = '/api/subjects/' + encodeURIComponent({json_for_html_script(subj.code)})
-    + '/units?university=' + encodeURIComponent({json_for_html_script(subj.university)});
-  const res = await fetch(url, {{
-    method: 'POST',
-    headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{
-      unit_order: Number(fd.get('unit_order')),
-      title: fd.get('title'),
-      summary: fd.get('summary') || null
-    }})
-  }});
-  if (res.ok) location.reload();
-  else {{ st.classList.add('err'); st.textContent = await res.text(); }}
-}});"""
 
     html_doc = render_app_shell(
         ctx,
@@ -238,6 +152,6 @@ document.getElementById('subject-unit-form')?.addEventListener('submit', async (
         subject_options_html=snap.subject_options_html,
         default_uni=snap.default_uni,
         uni_readonly=snap.uni_readonly,
-        extra_script=unit_js,
+        extra_script=_MATERIALS_FILTER_JS,
     )
     return HTMLResponse(content=html_doc)

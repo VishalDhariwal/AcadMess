@@ -172,24 +172,25 @@ def _render_subject_cards(
                 ):
                     latest_by_group[version_group] = doc
             latest_docs = list(latest_by_group.values())
+            all_mod_docs = [doc for doc in s_docs if ctx.can_modify_document(doc)]
             if latest_docs:
-                published_count = sum(1 for doc in latest_docs if is_doc_published(doc))
-                publish_target = published_count != len(latest_docs)
-                document_ids = esc(json_for_html_script([str(doc.id) for doc in latest_docs]))
+                published_count = sum(1 for doc in all_mod_docs if is_doc_published(doc))
+                publish_target = published_count == 0
+                target_docs = latest_docs if publish_target else all_mod_docs
+                document_ids = esc(json_for_html_script([str(doc.id) for doc in target_docs]))
                 action_label = (
                     "Publish to AI" if publish_target else "Unpublish"
                 )
                 course_publish_controls = f"""
   <div class="subj-publish-control">
-    <span>{published_count}/{len(latest_docs)} latest published</span>
+    <span>{published_count}/{len(all_mod_docs)} published</span>
     <button type="button" class="text-action" data-document-ids="{document_ids}"
       data-publish-target="{'true' if publish_target else 'false'}"
       onclick="toggleSubjectPublished(this)">{action_label}</button>
     <span class="status-msg" role="status" aria-live="polite"></span>
   </div>"""
-        s_units = snap.units_by_subj.get(s.id, [])
         doc_word = "document" if len(s_docs) == 1 else "documents"
-        blob = f"{s.code} {s.name} {s.term or ''} {s.university}".lower()
+        blob = f"{s.code} {s.name} {s.term or ''}".lower()
         cards.append(
             f"""
 <div class="subject-card search-item" data-search="{esc(blob)}">
@@ -198,12 +199,12 @@ def _render_subject_cards(
     <div style="min-width:0;">
       <h3 class="subj-title">{esc(s.code)} &mdash; {esc(s.name)}</h3>
       <div class="subj-meta">
-        {len(s_docs)} {doc_word} &middot; {len(s_units)} units
+        {len(s_docs)} {doc_word}
       </div>
     </div>
   </div>
   <div class="subj-foot">
-    <span style="font-size:0.78rem;color:var(--muted);">{esc(s.term or s.university)}</span>
+    <span style="font-size:0.78rem;color:var(--muted);">{esc(s.term or '')}</span>
     <a class="btn btn-outline btn-sm" href="/ui/subjects/{s.id}">Open &rarr;</a>
   </div>
   {course_publish_controls}
@@ -822,7 +823,11 @@ def portal_connect_page(request: Request, ctx: PortalUiDep) -> HTMLResponse:
       <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <span style="font-size:0.84rem;font-weight:700;">Public HTTPS Tunnel (ngrok)</span>
-          {ngrok_badge}
+          <div style="display:flex;align-items:center;gap:10px;">
+            <a href="https://dashboard.ngrok.com/get-started/your-authtoken" target="_blank" rel="noopener noreferrer"
+              class="text-action" style="font-size:0.8rem;">Get ngrok token &nearr;</a>
+            {ngrok_badge}
+          </div>
         </div>
         <form id="local-ngrok-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <input type="password" id="local-ngrok-token" class="form-input" style="flex:1;min-width:220px;"
