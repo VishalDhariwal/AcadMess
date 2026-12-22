@@ -21,12 +21,9 @@ from acadmess.api.resource_middleware import (
     SensitiveRequestRateLimitMiddleware,
     UploadRequestSizeLimitMiddleware,
 )
-from acadmess.api.routes_auth import router as auth_router
 from acadmess.api.routes_courses import router as courses_router
 from acadmess.api.routes_documents import router as documents_router
-from acadmess.api.routes_groups import router as groups_router
 from acadmess.api.routes_oauth import router as oauth_router
-from acadmess.api.routes_workspaces import router as workspaces_router
 from acadmess.auth.oauth_server import AcadmessOAuthProvider
 from acadmess.auth.verifier import AcadmessTokenVerifier, build_http_scope_resolver
 from acadmess.local_tunnel import load_saved_ngrok_token, start_ngrok_tunnel, stop_ngrok_tunnel
@@ -233,12 +230,9 @@ def create_app(
 
     app.state.container = active_container
     app.state.oauth_provider = oauth_provider
-    app.include_router(auth_router)
     app.include_router(oauth_router)
     app.include_router(courses_router)
     app.include_router(documents_router)
-    app.include_router(workspaces_router)
-    app.include_router(groups_router)
     app.include_router(ui_router)
 
     @app.middleware("http")

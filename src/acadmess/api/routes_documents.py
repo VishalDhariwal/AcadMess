@@ -1002,14 +1002,7 @@ def get_page_image(
                 detail=f"Rendered image not found for page {page_id}.",
             )
         pdoc = getattr(page, "document", None)
-        shared_via_group = (
-            pdoc is not None
-            and ctx.user is not None
-            and ctx.container.group_service.user_can_read_document(
-                session, user_id=ctx.user.id, document_id=pdoc.id
-            )
-        )
-        if not shared_via_group and (
+        if (
             ctx.is_workspace_scoped
             or ctx.allowed_subject_ids is not None
             or not ctx.can_edit_courses
@@ -1048,14 +1041,7 @@ def get_asset_image(
             )
         apage = getattr(asset, "page", None)
         adoc = getattr(apage, "document", None) if apage is not None else None
-        shared_via_group = (
-            adoc is not None
-            and ctx.user is not None
-            and ctx.container.group_service.user_can_read_document(
-                session, user_id=ctx.user.id, document_id=adoc.id
-            )
-        )
-        if not shared_via_group and (
+        if (
             ctx.is_workspace_scoped
             or ctx.allowed_subject_ids is not None
             or not ctx.can_edit_courses

@@ -1,4 +1,4 @@
-"""Shared data loader for Acadmess SaaS portal pages."""
+"""Shared data loader for Acadmess portal pages."""
 
 import uuid
 from dataclasses import dataclass, field
@@ -8,16 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from acadmess.api.deps import PortalContext
 from acadmess.api.ui.components import esc
-from acadmess.db.models import (
-    CourseUnit,
-    Document,
-    SemesterCourse,
-    Subject,
-    SubjectInstructor,
-    User,
-    WorkspaceInviteCode,
-    WorkspaceMembership,
-)
+from acadmess.db.models import CourseUnit, Document, Subject
 from acadmess.services.workspaces import QuotaUsage
 
 
@@ -46,20 +37,15 @@ def doc_version_num(doc: Document) -> int:
 
 @dataclass
 class PortalSnapshot:
-    """Scoped subjects, units, documents, curriculum, quota, and admin lists."""
+    """Scoped subjects, units, documents, and quota usage."""
 
     subjects: list[Subject] = field(default_factory=list)
     units: list[CourseUnit] = field(default_factory=list)
-    offerings: list[SemesterCourse] = field(default_factory=list)
     docs: list[Document] = field(default_factory=list)
     quota: QuotaUsage | None = None
-    members: list[tuple[WorkspaceMembership, User]] = field(default_factory=list)
-    instructors: list[tuple[SubjectInstructor, Subject, User]] = field(default_factory=list)
-    invites: list[WorkspaceInviteCode] = field(default_factory=list)
 
     units_by_subj: dict[uuid.UUID, list[CourseUnit]] = field(default_factory=dict)
     docs_by_subj: dict[uuid.UUID, list[Document]] = field(default_factory=dict)
-    offerings_by_subj: dict[uuid.UUID, list[SemesterCourse]] = field(default_factory=dict)
 
     published_count: int = 0
     draft_count: int = 0
@@ -75,13 +61,10 @@ def load_portal_snapshot(
     *,
     include_uni_admin_lists: bool = False,
 ) -> PortalSnapshot:
-    """Fetch workspace- and role-scoped records for rendering a portal page."""
+    """Fetch workspace-scoped records for rendering a portal page."""
+    _ = include_uni_admin_lists
     container = ctx.container
     active_ws = ctx.active_workspace
-    is_personal = active_ws is not None and active_ws.kind == "personal"
-    show_uni_admin = (
-        active_ws is not None and active_ws.kind == "university" and ctx.role == "admin"
-    )
 
     snap = PortalSnapshot(
         default_uni=active_ws.name if active_ws is not None else "Default",
@@ -107,23 +90,6 @@ def load_portal_snapshot(
         else:
             snap.units = list(session.scalars(unit_stmt).all())
 
-        if not is_personal:
-            off_stmt = (
-                select(SemesterCourse)
-                .options(selectinload(SemesterCourse.subject))
-                .order_by(
-                    SemesterCourse.university,
-                    SemesterCourse.program,
-                    SemesterCourse.semester,
-                )
-            )
-            if active_ws is not None:
-                off_stmt = off_stmt.where(SemesterCourse.workspace_id == active_ws.id)
-            offerings = list(session.scalars(off_stmt).all())
-            if ctx.allowed_subject_ids is not None:
-                offerings = [o for o in offerings if o.subject_id in ctx.allowed_subject_ids]
-            snap.offerings = offerings
-
         doc_stmt = (
             select(Document)
             .options(selectinload(Document.subject), selectinload(Document.unit))
@@ -144,48 +110,10 @@ def load_portal_snapshot(
         if active_ws is not None:
             snap.quota = container.workspace_service.get_quota_usage(session, active_ws.id)
 
-        if active_ws is not None and active_ws.kind == "group":
-            snap.members = list(
-                session.execute(
-                    select(WorkspaceMembership, User)
-                    .join(User, WorkspaceMembership.user_id == User.id)
-                    .where(WorkspaceMembership.workspace_id == active_ws.id)
-                    .order_by(WorkspaceMembership.role, User.email)
-                ).all()
-            )
-
-        if include_uni_admin_lists and show_uni_admin and active_ws is not None:
-            snap.members = list(
-                session.execute(
-                    select(WorkspaceMembership, User)
-                    .join(User, WorkspaceMembership.user_id == User.id)
-                    .where(WorkspaceMembership.workspace_id == active_ws.id)
-                    .order_by(WorkspaceMembership.role, User.email)
-                ).all()
-            )
-            snap.instructors = list(
-                session.execute(
-                    select(SubjectInstructor, Subject, User)
-                    .join(Subject, SubjectInstructor.subject_id == Subject.id)
-                    .join(User, SubjectInstructor.user_id == User.id)
-                    .where(Subject.workspace_id == active_ws.id)
-                    .order_by(Subject.code, User.email)
-                ).all()
-            )
-            snap.invites = list(
-                session.scalars(
-                    select(WorkspaceInviteCode)
-                    .where(WorkspaceInviteCode.workspace_id == active_ws.id)
-                    .order_by(WorkspaceInviteCode.created_at.desc())
-                ).all()
-            )
-
         for u in snap.units:
             snap.units_by_subj.setdefault(u.subject_id, []).append(u)
         for d in snap.docs:
             snap.docs_by_subj.setdefault(d.subject_id, []).append(d)
-        for o in snap.offerings:
-            snap.offerings_by_subj.setdefault(o.subject_id, []).append(o)
 
         snap.published_count = sum(1 for d in snap.docs if is_doc_published(d))
         snap.draft_count = len(snap.docs) - snap.published_count

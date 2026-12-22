@@ -23,38 +23,28 @@ from acadmess.providers.embeddings import build_embedding_provider
 from acadmess.providers.vision import build_vision_provider
 from acadmess.retrieval.factory import build_embedding_indexer, build_retrieval_service
 from acadmess.services.courses import CourseService
-from acadmess.services.users import UserService
-from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.factory import build_storage_backend
 
 app = typer.Typer(help="Acadmess: Personal Academic Knowledge Engine CLI")
 db_app = typer.Typer(help="Database diagnostics and utilities")
 subject_app = typer.Typer(help="Manage academic subjects/courses")
-curriculum_app = typer.Typer(help="Map subjects to university programs and semesters")
 unit_app = typer.Typer(help="Manage ordered lecture units within a subject")
 ingest_app = typer.Typer(help="Ingest and inspect study materials")
 index_app = typer.Typer(help="Compute and backfill vector embeddings")
 search_app = typer.Typer(help="Test course-aware hybrid search")
 mcp_app = typer.Typer(help="Run and configure the Acadmess MCP server")
 api_app = typer.Typer(help="Run the FastAPI management API and Slide Inspector UI")
-admin_app = typer.Typer(help="Bootstrap admin accounts")
-user_app = typer.Typer(help="Manage users and course enrollments")
-workspace_app = typer.Typer(help="Manage personal & university workspaces, invites, and quotas")
 worker_app = typer.Typer(help="Run isolated background document-processing workers")
 local_app = typer.Typer(help="Local deployment utilities")
 
 app.add_typer(db_app, name="db")
 app.add_typer(subject_app, name="subject")
-app.add_typer(curriculum_app, name="curriculum")
 app.add_typer(unit_app, name="unit")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(index_app, name="index")
 app.add_typer(search_app, name="search")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(api_app, name="api")
-app.add_typer(admin_app, name="admin")
-app.add_typer(user_app, name="user")
-app.add_typer(workspace_app, name="workspace")
 app.add_typer(worker_app, name="worker")
 app.add_typer(local_app, name="local")
 
@@ -138,59 +128,6 @@ def subject_list(
         for subj in subjects:
             term_part = f" [{subj.term}]" if subj.term else ""
             typer.echo(f"[{subj.university}] {subj.code}: {subj.name}{term_part} (id={subj.id})")
-
-
-@curriculum_app.command("assign")
-def curriculum_assign(
-    university: Annotated[str, typer.Option("--university", help="University name")],
-    program: Annotated[str, typer.Option("--program", help="Degree/program, e.g. B.Tech CSE")],
-    semester: Annotated[int, typer.Option("--semester", help="Semester 1-8")],
-    subject: Annotated[str, typer.Option("--subject", help="Subject code")],
-    elective: Annotated[bool, typer.Option("--elective", help="Mark as elective course")] = False,
-    group: Annotated[
-        str | None, typer.Option("--group", help="Optional elective group label")
-    ] = None,
-) -> None:
-    """Assign a subject to a university program semester (core or elective)."""
-    svc = CourseService()
-    with session_scope() as session:
-        offering = svc.assign_semester_course(
-            session,
-            university=university,
-            program=program,
-            semester=semester,
-            subject_code=subject,
-            is_elective=elective,
-            elective_group=group,
-        )
-        kind = "elective" if offering.is_elective else "core"
-        typer.echo(
-            f"Assigned {subject.upper()} to {offering.university} | {offering.program} | "
-            f"Sem {offering.semester} ({kind})"
-        )
-
-
-@curriculum_app.command("list")
-def curriculum_list(
-    university: Annotated[str | None, typer.Option("--university")] = None,
-    program: Annotated[str | None, typer.Option("--program")] = None,
-    semester: Annotated[int | None, typer.Option("--semester")] = None,
-) -> None:
-    """List planned semester course offerings."""
-    svc = CourseService()
-    with session_scope() as session:
-        rows = svc.list_semester_courses(
-            session, university=university, program=program, semester=semester
-        )
-        if not rows:
-            typer.echo("No semester offerings found.")
-            return
-        for row in rows:
-            kind = "elective" if row.is_elective else "core"
-            typer.echo(
-                f"[{row.university}] {row.program} | Sem {row.semester} | "
-                f"{row.subject.code}: {row.subject.name} ({kind})"
-            )
 
 
 @unit_app.command("create")
@@ -481,201 +418,6 @@ def worker_run(
             worker.run_forever(poll_interval_seconds=poll_interval)
     finally:
         worker.shutdown(wait=True)
-
-
-@admin_app.command("create")
-def admin_create(
-    email: Annotated[str, typer.Option("--email", help="Admin email")],
-    name: Annotated[str, typer.Option("--name", help="Full name")],
-    password: Annotated[
-        str, typer.Option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
-    ],
-    university: Annotated[str | None, typer.Option("--university")] = None,
-) -> None:
-    """Create an admin account able to manage courses and publish documents."""
-    svc = UserService()
-    with session_scope() as session:
-        user = svc.create_user(
-            session,
-            email=email,
-            password=password,
-            full_name=name,
-            role="admin",
-            university=university,
-        )
-        typer.echo(f"Created admin user {user.email} (id={user.id})")
-
-
-@user_app.command("create")
-def user_create(
-    email: Annotated[str, typer.Option("--email", help="User email")],
-    name: Annotated[str, typer.Option("--name", help="Full name")],
-    password: Annotated[str, typer.Option("--password", prompt=True, hide_input=True)],
-    role: Annotated[str, typer.Option("--role", help="student|faculty|admin")] = "student",
-    university: Annotated[str | None, typer.Option("--university")] = None,
-    program: Annotated[str | None, typer.Option("--program")] = None,
-    semester: Annotated[int | None, typer.Option("--semester")] = None,
-) -> None:
-    """Create a student, faculty, or admin account."""
-    svc = UserService()
-    with session_scope() as session:
-        user = svc.create_user(
-            session,
-            email=email,
-            password=password,
-            full_name=name,
-            role=role,
-            university=university,
-            program=program,
-            current_semester=semester,
-        )
-        typer.echo(f"Created {user.role} {user.email} (id={user.id})")
-
-
-@user_app.command("enroll")
-def user_enroll(
-    email: Annotated[str, typer.Option("--email", help="Student email")],
-    subject: Annotated[str, typer.Option("--subject", help="Subject code")],
-    university: Annotated[str, typer.Option("--university")] = "Default",
-    status: Annotated[str, typer.Option("--status", help="active|dropped|completed")] = "active",
-) -> None:
-    """Enroll a user into a specific subject."""
-    svc = UserService()
-    with session_scope() as session:
-        enr = svc.enroll_user(
-            session,
-            email=email,
-            subject_code=subject,
-            university=university,
-            status=status,
-        )
-        typer.echo(
-            f"Enrollment updated: user={email} subject={subject.upper()} status={enr.status}"
-        )
-
-
-@user_app.command("list")
-def user_list(
-    role: Annotated[str | None, typer.Option("--role", help="Filter by role")] = None,
-) -> None:
-    """List registered users."""
-    svc = UserService()
-    with session_scope() as session:
-        users = svc.list_users(session, role=role)
-        if not users:
-            typer.echo("No users found.")
-            return
-        for u in users:
-            scope_str = (
-                f"{u.university or '-'} | {u.program or '-'} | Sem {u.current_semester or '-'}"
-            )
-            typer.echo(f"[{u.role}] {u.email} ({u.full_name}) -> {scope_str}")
-
-
-@workspace_app.command("list")
-def workspace_list(
-    kind: Annotated[str | None, typer.Option("--kind", help="personal|university")] = None,
-) -> None:
-    """List workspaces and their configured quotas."""
-    svc = WorkspaceService()
-    with session_scope() as session:
-        rows = svc.list_workspaces(session, kind=kind)
-        if not rows:
-            typer.echo("No workspaces found.")
-            return
-        for ws in rows:
-            mb = round(ws.max_storage_bytes / (1024 * 1024), 1)
-            typer.echo(
-                f"[{ws.kind}] {ws.slug} ({ws.name}) | "
-                f"limits: {mb} MB, {ws.max_documents} docs, {ws.max_pages} pages"
-            )
-
-
-@workspace_app.command("create")
-def workspace_create(
-    name: Annotated[str, typer.Option("--name", help="Workspace display name")],
-    kind: Annotated[Literal["university", "personal"], typer.Option("--kind")] = "university",
-    slug: Annotated[str | None, typer.Option("--slug")] = None,
-) -> None:
-    """Create a university or personal workspace."""
-    svc = WorkspaceService()
-    with session_scope() as session:
-        ws = svc.create_workspace(session, name=name, kind=kind, slug=slug)
-        typer.echo(f"Created [{ws.kind}] workspace {ws.slug} (id={ws.id})")
-
-
-@workspace_app.command("quota")
-def workspace_quota(
-    slug: Annotated[str, typer.Option("--slug", help="Workspace slug")],
-) -> None:
-    """Show storage, document, and page usage for a workspace."""
-    svc = WorkspaceService()
-    with session_scope() as session:
-        ws = svc.get_workspace(session, slug=slug)
-        if ws is None:
-            typer.secho(f"Workspace {slug!r} not found.", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1)
-        usage = svc.get_quota_usage(session, ws.id)
-        typer.echo(
-            f"Workspace {ws.slug}: {usage.used_mb}/{usage.max_mb} MB ({usage.percent_used}%), "
-            f"{usage.used_documents}/{usage.max_documents} docs, "
-            f"{usage.used_pages}/{usage.max_pages} pages"
-        )
-
-
-@workspace_app.command("assign-teacher")
-def workspace_assign_teacher(
-    workspace: Annotated[str, typer.Option("--workspace", help="Workspace slug")],
-    email: Annotated[str, typer.Option("--email", help="Approved teacher email")],
-    subject: Annotated[str | None, typer.Option("--subject", help="Optional subject code")] = None,
-) -> None:
-    """Approve a user as a teacher in a university workspace (and optionally assign a subject)."""
-    ws_svc = WorkspaceService()
-    user_svc = UserService()
-    course_svc = CourseService()
-    with session_scope() as session:
-        ws = ws_svc.get_workspace(session, slug=workspace)
-        if ws is None:
-            typer.secho(f"Workspace {workspace!r} not found.", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1)
-        user = user_svc.get_by_email(session, email)
-        if user is None:
-            typer.secho(f"User {email!r} not found.", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1)
-        ws_svc.assign_member(session, workspace_id=ws.id, user_id=user.id, role="teacher")
-        if subject:
-            subj = course_svc.get_subject_by_code(session, subject, workspace_id=ws.id)
-            if subj is None:
-                subj = course_svc.get_subject_by_code(session, subject, university=ws.name)
-            if subj is None:
-                typer.secho(f"Subject {subject!r} not found.", fg=typer.colors.RED, err=True)
-                raise typer.Exit(code=1)
-            ws_svc.assign_subject_instructor(session, subject_id=subj.id, user_id=user.id)
-        typer.echo(f"Assigned {user.email} as teacher in {ws.slug}")
-
-
-@workspace_app.command("invite-create")
-def workspace_invite_create(
-    workspace: Annotated[str, typer.Option("--workspace", help="University workspace slug")],
-    program: Annotated[str, typer.Option("--program", help="Degree/program")],
-    semester: Annotated[int, typer.Option("--semester", help="Semester 1-8")],
-    max_uses: Annotated[int | None, typer.Option("--max-uses")] = None,
-) -> None:
-    """Create a student invite code for joining a university workspace."""
-    ws_svc = WorkspaceService()
-    with session_scope() as session:
-        ws = ws_svc.get_workspace(session, slug=workspace)
-        if ws is None:
-            typer.secho(f"Workspace {workspace!r} not found.", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1)
-        inv = ws_svc.create_student_invite_code(
-            session,
-            workspace_id=ws.id,
-            program=program,
-            semester=semester,
-            max_uses=max_uses,
-        )
-        typer.echo(f"Invite code: {inv.code} ({ws.slug} | {inv.program} | Sem {inv.semester})")
 
 
 if __name__ == "__main__":

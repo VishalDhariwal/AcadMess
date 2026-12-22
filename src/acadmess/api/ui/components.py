@@ -14,14 +14,11 @@ from acadmess.api.ui.icons import (
     icon_database,
     icon_file,
     icon_home,
-    icon_layers,
     icon_link,
     icon_menu,
     icon_search,
     icon_settings,
-    icon_ticket,
     icon_upload,
-    icon_users,
 )
 from acadmess.api.ui.security import json_for_html_script
 from acadmess.api.ui.styles import UI_CSS
@@ -45,10 +42,6 @@ def render_sidebar(
     active_nav: str,
     quota: QuotaUsage | None,
 ) -> str:
-    active_ws = ctx.active_workspace
-    is_university_ws = active_ws is not None and active_ws.kind == "university"
-    is_uni_admin = (active_ws is None) or (is_university_ws and ctx.role == "admin")
-
     if ctx.container.settings.deployment_mode == "local":
         primary_nav = "".join(
             [
@@ -71,52 +64,13 @@ def render_sidebar(
             _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
             _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
             _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
-            _nav_link("/ui/groups", icon_users(), "Study Groups", "groups", active_nav),
             _nav_link("/ui/connect", icon_link(), "LLM Connection", "connect", active_nav),
             _nav_link("/ui/settings", icon_settings(), "Settings", "settings", active_nav),
         ]
     )
 
     groups_nav = ""
-    if ctx.user is not None:
-        with ctx.container.session_provider() as session:
-            user_groups = ctx.container.group_service.list_user_groups(session, ctx.user.id)
-        if user_groups:
-            group_links = "".join(
-                _nav_link(f"/ui/groups/{g.id}", icon_users(), g.name, f"group-{g.id}", active_nav)
-                for g, _m in user_groups
-            )
-            groups_nav = (
-                '<div class="nav-section-lbl">My Groups</div>'
-                f'<nav class="nav-list" aria-label="My Study Groups">{group_links}</nav>'
-            )
-
     uni_nav = ""
-    if is_university_ws or active_ws is None:
-        uni_links = [
-            _nav_link(
-                "/ui/curriculum",
-                icon_layers(),
-                "Semester Curriculum",
-                "curriculum",
-                active_nav,
-            )
-        ]
-        if is_uni_admin and is_university_ws:
-            uni_links.append(
-                _nav_link(
-                    "/ui/members", icon_users(), "Members & Teachers", "members", active_nav
-                )
-            )
-            uni_links.append(
-                _nav_link(
-                    "/ui/invites", icon_ticket(), "Student Invite Codes", "invites", active_nav
-                )
-            )
-        uni_nav = (
-            '<div class="nav-section-lbl">University</div>'
-            f'<nav class="nav-list" aria-label="University Navigation">{"".join(uni_links)}</nav>'
-        )
 
     storage_card = ""
     if quota is not None:

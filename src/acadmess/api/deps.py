@@ -27,7 +27,6 @@ from acadmess.retrieval.context import ContextService
 from acadmess.retrieval.factory import build_retrieval_service
 from acadmess.retrieval.search import RetrievalService
 from acadmess.services.courses import CourseService
-from acadmess.services.groups import StudyGroupService
 from acadmess.services.users import UserService
 from acadmess.services.workspaces import WorkspaceService
 from acadmess.storage.base import StorageBackend
@@ -44,7 +43,6 @@ class ApiContainer:
     course_service: CourseService = field(default_factory=CourseService)
     user_service: UserService = field(default_factory=UserService)
     workspace_service: WorkspaceService = field(default_factory=WorkspaceService)
-    group_service: StudyGroupService = field(default_factory=StudyGroupService)
     context_service: ContextService = field(default_factory=ContextService)
     ingestion_service: IngestionService | None = None
     ingestion_worker: IngestionWorker | None = None
@@ -134,20 +132,6 @@ class PortalContext:
     @property
     def can_manage_workspace(self) -> bool:
         return self.role in {"owner", "admin"}
-
-    @property
-    def can_manage_university_admin(self) -> bool:
-        if self.role != "admin":
-            return False
-        return self.active_workspace is None or self.active_workspace.kind == "university"
-
-    @property
-    def can_manage_group(self) -> bool:
-        return (
-            self.active_workspace is not None
-            and self.active_workspace.kind == "group"
-            and self.role == "owner"
-        )
 
     @property
     def can_edit_courses(self) -> bool:

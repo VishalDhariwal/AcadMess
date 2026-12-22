@@ -22,8 +22,6 @@ from acadmess.api.ui.icons import (
     svg,
 )
 from acadmess.api.ui.landing_styles import LANDING_STYLES
-from acadmess.api.ui.pages_local import render_local_home
-from acadmess.auth.admin_sessions import ADMIN_COOKIE_NAME, verify_admin_session_token
 
 router = APIRouter(tags=["landing"])
 
@@ -33,32 +31,19 @@ GITHUB_NEW_ISSUE = f"{GITHUB_ISSUES}/new"
 GITHUB_CONTRIBUTING = f"{GITHUB_REPO}/blob/main/CONTRIBUTING.md"
 
 
-def _render_navbar(is_authenticated: bool) -> str:
+def _render_navbar(_is_authenticated: bool = False) -> str:
     links = "".join(
         f'<li><a href="#{anchor}">{label}</a></li>'
         for anchor, label in (
             ("product", "Product"),
             ("how-it-works", "How it works"),
-            ("universities", "For Universities"),
+            ("for-learners", "Library"),
             ("about", "About"),
             ("contribute", "Contribute"),
             ("contact", "Contact"),
         )
     )
-    links += '<li class="lp-local-mobile"><a href="/local">Run Locally</a></li>'
-    if is_authenticated:
-        actions = (
-            '<a class="lp-auth-local" href="/local">Run Locally</a>'
-            '<a class="lp-button" href="/app">Open Dashboard'
-            f'{icon_arrow_right()}</a><a href="/logout">Sign out</a>'
-        )
-    else:
-        actions = (
-            '<a class="lp-auth-local" href="/local">Run Locally</a>'
-            '<a class="lp-mobile-hide" href="/login">Login</a>'
-            '<a class="lp-button" href="/signup">Get Started</a>'
-        )
-        links += '<li class="lp-mobile-login"><a href="/login">Login</a></li>'
+    actions = f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
     return f"""
 <div class="lp-page-progress" aria-hidden="true"><span id="lp-page-progress"></span></div>
 <header class="lp-header" id="lp-header">
@@ -76,10 +61,8 @@ def _render_navbar(is_authenticated: bool) -> str:
 </header>"""
 
 
-def _render_hero(is_authenticated: bool) -> str:
-    primary_href = "/app" if is_authenticated else "/signup"
-    primary_text = "Open Dashboard" if is_authenticated else "Get Started Free"
-    primary = f'<a class="lp-button" href="{primary_href}">{primary_text}{icon_arrow_right()}</a>'
+def _render_hero(_is_authenticated: bool = False) -> str:
+    primary = f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
     compatibility = "".join(
         f'<span class="lp-compat-item">{icon_check_circle(14)}{label}</span>'
         for label in ("Works with ChatGPT", "Works with Claude", "MCP Compatible")
@@ -335,15 +318,15 @@ def _render_capabilities() -> str:
               </div><span class="lp-cap-mcp-label">MCP connection</span></div>""",
         ),
         (
-            "Private Workspaces",
-            "Keep personal study materials separate from university libraries.",
+            "Private Library",
+            "Keep your subjects, lecture units, and versions organized in one place.",
             """<div class="lp-cap-workspace-demo"><div class="lp-cap-library personal"><span class="lp-cap-demo-label">PERSONAL</span>
               <strong>My study library</strong><span class="lp-cap-library-row"><i></i>Lecture notes</span>
               <span class="lp-cap-library-row"><i></i>Saved readings</span></div>
               <span class="lp-cap-library-divider" aria-hidden="true"></span>
-              <div class="lp-cap-library university"><span class="lp-cap-demo-label">UNIVERSITY</span>
-                <strong>Semester 2 · CSET334</strong><span class="lp-cap-library-row"><i></i>Process Management</span>
-                <span class="lp-cap-library-row"><i></i>Shared course files</span></div></div>""",
+              <div class="lp-cap-library personal"><span class="lp-cap-demo-label">SUBJECTS</span>
+                <strong>CSET334 · Operating Systems</strong><span class="lp-cap-library-row"><i></i>Process Management</span>
+                <span class="lp-cap-library-row"><i></i>Indexed &amp; searchable</span></div></div>""",
         ),
     )
     options = "".join(
@@ -379,26 +362,18 @@ def _render_capabilities() -> str:
 
 def _render_for_whom() -> str:
     return f"""
-  <section class="lp-section" id="universities" aria-labelledby="audience-title">
+  <section class="lp-section" id="for-learners" aria-labelledby="audience-title">
     <div class="lp-wrap"><span class="lp-kicker">Made for the way you learn</span>
-      <h2 id="audience-title" data-reveal>A shared foundation, for students and universities.</h2>
-      <p class="lp-section-intro" data-reveal>Start with a personal study library or organize course materials across a university workspace.</p>
+      <h2 id="audience-title" data-reveal>A private home for your academic library.</h2>
+      <p class="lp-section-intro" data-reveal>Organize your course materials once, then connect any MCP-compatible AI assistant.</p>
       <div class="lp-audience-grid">
         <article class="lp-audience-card" data-reveal="from-left"><span class="lp-cap-icon">{icon_book()}</span>
-          <h3>For Individual Students</h3>
-          <p>A private home for your study materials and the AI tools you choose.</p>
-          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private personal library</span></li>
+          <h3>Your Personal Study Library</h3>
+          <p>Everything stays in your local installation, structured by subject and lecture unit.</p>
+          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Private local library &amp; search index</span></li>
             <li>{icon_check_circle(16)}<span>Upload PDFs, PowerPoints, and Word documents</span></li>
-            <li>{icon_check_circle(16)}<span>Connect your own ChatGPT or Claude account</span></li></ul>
-          <a class="lp-button" href="/signup">Create Personal Workspace {icon_arrow_right()}</a>
-        </article>
-        <article class="lp-audience-card university" data-reveal="from-right"><span class="lp-cap-icon">{icon_building()}</span>
-          <h3>For Universities</h3>
-          <p>Keep course materials and access organized around your academic structure.</p>
-          <ul class="lp-audience-list"><li>{icon_check_circle(16)}<span>Courses and semester curriculum</span></li>
-            <li>{icon_check_circle(16)}<span>Approved instructors and student invite codes</span></li>
-            <li>{icon_check_circle(16)}<span>Centralized materials with role and semester scope</span></li></ul>
-          <div class="lp-hero-actions"><a class="lp-button lp-button-quiet" href="/login">Set Up / Sign In</a><a class="lp-button" href="#contact">Get in Touch</a></div>
+            <li>{icon_check_circle(16)}<span>Connect ChatGPT or Claude via MCP</span></li></ul>
+          <a class="lp-button" href="/app">Get Started {icon_arrow_right()}</a>
         </article>
       </div>
     </div>
@@ -451,15 +426,13 @@ def _render_contribute_and_contact() -> str:
   </section>"""
 
 
-def _render_final_cta(is_authenticated: bool) -> str:
-    href = "/app" if is_authenticated else "/signup"
-    label = "Open Your Workspace" if is_authenticated else "Create Your Workspace"
+def _render_final_cta(_is_authenticated: bool = False) -> str:
     return f"""
   <section class="lp-final-cta lp-band" aria-labelledby="final-cta-title">
     <div class="lp-wrap"><div class="lp-cta-box" data-reveal><div class="lp-cta-copy">
       <h2 id="final-cta-title">Give your academic knowledge a home.</h2>
       <p>Organize your materials and bring the context to the AI tools you use.</p>
-    </div><a class="lp-button" href="{href}">{label} {icon_arrow_right()}</a></div></div>
+    </div><a class="lp-button" href="/app">Get Started {icon_arrow_right()}</a></div></div>
   </section>"""
 
 
@@ -470,7 +443,7 @@ def _render_footer() -> str:
             (
                 ("Features", "#product"),
                 ("How it works", "#how-it-works"),
-                ("For Universities", "#universities"),
+                ("Library", "#for-learners"),
             ),
         ),
         (
@@ -481,7 +454,13 @@ def _render_footer() -> str:
                 ("GitHub Issues", GITHUB_ISSUES),
             ),
         ),
-        ("Account", (("Log in", "/login"), ("Get Started", "/signup"), ("Open Dashboard", "/app"))),
+        (
+            "Workspace",
+            (
+                ("Get Started", "/app"),
+                ("LLM Connection", "/ui/connect"),
+            ),
+        ),
         (
             "Open Source",
             (
@@ -748,14 +727,8 @@ def _render_landing_page(is_authenticated: bool) -> str:
 @router.get("/", response_class=HTMLResponse)
 def landing_page(request: Request) -> HTMLResponse:
     """Render the public landing page without resolving portal or workspace data."""
-    settings = request.app.state.container.settings
-    if settings.deployment_mode == "local":
-        return HTMLResponse(content=render_local_home())
-    cookie_token = request.cookies.get(ADMIN_COOKIE_NAME)
-    is_authenticated = not settings.org_mode or bool(
-        cookie_token and verify_admin_session_token(cookie_token, settings.session_secret)
-    )
-    return HTMLResponse(content=_render_landing_page(is_authenticated))
+    _ = request
+    return HTMLResponse(content=_render_landing_page(False))
 
 
 @router.get("/ui", include_in_schema=False)

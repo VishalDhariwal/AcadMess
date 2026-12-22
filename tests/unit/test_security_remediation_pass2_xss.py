@@ -10,8 +10,6 @@ from fastapi.testclient import TestClient
 
 from acadmess.api.app import create_app
 from acadmess.api.deps import ApiContainer, PortalContext
-from acadmess.api.routes_auth import _safe_next_url
-from acadmess.api.routes_oauth import _render_oauth_login_html
 from acadmess.api.ui.components import _nav_link, render_app_shell
 from acadmess.api.ui.data import PortalSnapshot
 from acadmess.api.ui.pages_portal import _render_materials_card
@@ -74,29 +72,6 @@ def test_portal_json_data_is_non_executable_and_script_context_safe() -> None:
     assert 'value="&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;"' in rendered
 
 
-def test_oauth_catalog_is_non_executable_and_elective_rendering_uses_text_nodes() -> None:
-    payload = PAYLOADS[-1]
-    rendered = _render_oauth_login_html(
-        tx_token="test-token",
-        allow_self_scope=True,
-        offerings=[
-            {
-                "university": payload,
-                "program": "CSE",
-                "semester": 5,
-                "subject_id": str(uuid.uuid4()),
-                "code": "CSET101",
-                "name": payload,
-                "is_elective": True,
-            }
-        ],
-    )
-    assert payload not in rendered
-    assert _application_json(rendered, "oauth-catalog")[0]["name"] == payload
-    assert "box.replaceChildren(fragment)" in rendered
-    assert "box.innerHTML" not in rendered
-
-
 def test_materials_ssr_escapes_subject_document_filename_and_user_text() -> None:
     payload = PAYLOADS[1]
     doc = SimpleNamespace(
@@ -134,25 +109,14 @@ def test_security_headers_are_present_on_app_responses() -> None:
     )
     with TestClient(create_app(container=container, mount_mcp=False)) as client:
         response = client.get("/healthz")
-        login_page = client.get("/login")
+        landing = client.get("/")
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
     assert "object-src 'none'" in response.headers["content-security-policy"]
     assert "default-src 'self'" in response.headers["content-security-policy-report-only"]
     assert "script-src 'self'" in response.headers["content-security-policy-report-only"]
-    assert login_page.status_code == 200
-    assert login_page.headers["content-security-policy"] == response.headers[
+    assert landing.status_code == 200
+    assert landing.headers["content-security-policy"] == response.headers[
         "content-security-policy"
     ]
-
-
-def test_next_url_rejects_external_and_backslash_redirects() -> None:
-    assert _safe_next_url("/ui/groups?search=algorithms") == "/ui/groups?search=algorithms"
-    for candidate in (
-        "//evil.example/path",
-        "/\\\\evil.example/path",
-        "https://evil.example/path",
-        "/safe\r\nLocation: https://evil.example",
-    ):
-        assert _safe_next_url(candidate) == "/app"

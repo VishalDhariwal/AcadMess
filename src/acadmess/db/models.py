@@ -60,15 +60,6 @@ class Workspace(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
-    is_discoverable: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    is_public: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
-    require_publish_approval: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
 
     memberships: Mapped[list["WorkspaceMembership"]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
@@ -76,13 +67,10 @@ class Workspace(TimestampMixin, Base):
     subjects: Mapped[list["Subject"]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
     )
-    invite_codes: Mapped[list["WorkspaceInviteCode"]] = relationship(
-        back_populates="workspace", cascade="all, delete-orphan"
-    )
 
 
 class WorkspaceMembership(TimestampMixin, Base):
-    """Membership linking a user to a workspace with role and optional academic scope."""
+    """Membership linking a user to a workspace with role."""
 
     __tablename__ = "workspace_memberships"
     __table_args__ = (
@@ -97,41 +85,13 @@ class WorkspaceMembership(TimestampMixin, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    role: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="owner", nullable=False)
     program: Mapped[str | None] = mapped_column(String(128))
     current_semester: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
 
     workspace: Mapped["Workspace"] = relationship(back_populates="memberships")
     user: Mapped["User"] = relationship(back_populates="memberships")
-
-
-class WorkspaceInviteCode(TimestampMixin, Base):
-    """Admin-issued invite code allowing students to join a university workspace."""
-
-    __tablename__ = "workspace_invite_codes"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    workspace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
-    )
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    role: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
-    program: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    semester: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    max_uses: Mapped[int | None] = mapped_column(Integer)
-    used_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=text("0"), nullable=False
-    )
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    is_active: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
-    )
-
-    workspace: Mapped["Workspace"] = relationship(back_populates="invite_codes")
 
 
 class RateLimitBucket(Base):
@@ -142,29 +102,6 @@ class RateLimitBucket(Base):
     key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False)
-
-
-class WorkspaceJoinRequest(TimestampMixin, Base):
-    """Pending/reviewed join request for private discoverable Study Groups."""
-
-    __tablename__ = "workspace_join_requests"
-    __table_args__ = (
-        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_join_request"),
-        Index("ix_workspace_join_requests_ws_status", "workspace_id", "status"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    workspace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
-    message: Mapped[str | None] = mapped_column(Text)
-    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
-    )
 
 
 class Subject(TimestampMixin, Base):
@@ -196,15 +133,6 @@ class Subject(TimestampMixin, Base):
     )
     documents: Mapped[list["Document"]] = relationship(
         back_populates="subject", cascade="all, delete-orphan", order_by="Document.doc_order"
-    )
-    offerings: Mapped[list["SemesterCourse"]] = relationship(
-        back_populates="subject", cascade="all, delete-orphan"
-    )
-    enrollments: Mapped[list["Enrollment"]] = relationship(
-        back_populates="subject", cascade="all, delete-orphan"
-    )
-    instructors: Mapped[list["SubjectInstructor"]] = relationship(
-        back_populates="subject", cascade="all, delete-orphan"
     )
 
 
@@ -528,91 +456,9 @@ class User(TimestampMixin, Base):
         Boolean, default=True, server_default=text("true"), nullable=False
     )
 
-    enrollments: Mapped[list["Enrollment"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
-    )
     memberships: Mapped[list["WorkspaceMembership"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
-    instructed_subjects: Mapped[list["SubjectInstructor"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
-    )
-
-
-class SubjectInstructor(TimestampMixin, Base):
-    """Maps approved faculty/teacher users to subjects they manage in a workspace."""
-
-    __tablename__ = "subject_instructors"
-    __table_args__ = (
-        UniqueConstraint("subject_id", "user_id", name="uq_subject_instructor"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    subject_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-
-    subject: Mapped["Subject"] = relationship(back_populates="instructors")
-    user: Mapped["User"] = relationship(back_populates="instructed_subjects")
-
-
-class SemesterCourse(TimestampMixin, Base):
-    """Curriculum mapping assigning core and elective subjects to program semesters."""
-
-    __tablename__ = "semester_courses"
-    __table_args__ = (
-        UniqueConstraint(
-            "university",
-            "program",
-            "semester",
-            "subject_id",
-            name="uq_semester_course_offering",
-        ),
-        Index("ix_semester_courses_lookup", "university", "program", "semester"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
-    )
-    university: Mapped[str] = mapped_column(String(128), nullable=False)
-    program: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    semester: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    subject_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
-    )
-    is_elective: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
-    elective_group: Mapped[str | None] = mapped_column(String(128))
-
-    subject: Mapped["Subject"] = relationship(back_populates="offerings")
-
-
-class Enrollment(TimestampMixin, Base):
-    """Explicit student-to-subject authorization record."""
-
-    __tablename__ = "enrollments"
-    __table_args__ = (
-        UniqueConstraint("user_id", "subject_id", name="uq_user_subject_enrollment"),
-        Index("ix_enrollments_user_status", "user_id", "status"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    subject_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
-    )
-    role_in_course: Mapped[str] = mapped_column(String(32), default="student", nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
-
-    user: Mapped["User"] = relationship(back_populates="enrollments")
-    subject: Mapped["Subject"] = relationship(back_populates="enrollments")
 
 
 class OAuthClient(TimestampMixin, Base):
@@ -671,139 +517,4 @@ class OAuthToken(TimestampMixin, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
-    )
-
-
-class StudyGroup(TimestampMixin, Base):
-    """Collaborative study group living inside users' Personal Accounts (no workspace switch)."""
-
-    __tablename__ = "study_groups"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    slug: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    owner_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    is_discoverable: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    is_public: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
-    require_publish_approval: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
-    is_active: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-
-    members: Mapped[list["StudyGroupMember"]] = relationship(
-        back_populates="group", cascade="all, delete-orphan"
-    )
-    items: Mapped[list["StudyGroupItem"]] = relationship(
-        back_populates="group", cascade="all, delete-orphan"
-    )
-    invites: Mapped[list["StudyGroupInvite"]] = relationship(
-        back_populates="group", cascade="all, delete-orphan"
-    )
-
-
-class StudyGroupMember(TimestampMixin, Base):
-    """Membership in a Personal Study Group ('owner' or 'member')."""
-
-    __tablename__ = "study_group_members"
-    __table_args__ = (
-        UniqueConstraint("group_id", "user_id", name="uq_study_group_member"),
-        Index("ix_study_group_members_user", "user_id"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("study_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    role: Mapped[str] = mapped_column(String(32), default="member", nullable=False)
-
-    group: Mapped["StudyGroup"] = relationship(back_populates="members")
-    user: Mapped["User"] = relationship()
-
-
-class StudyGroupItem(TimestampMixin, Base):
-    """Reference to a Personal Workspace document shared into a Study Group (zero duplication)."""
-
-    __tablename__ = "study_group_items"
-    __table_args__ = (
-        UniqueConstraint("group_id", "document_id", name="uq_study_group_item_doc"),
-        Index("ix_study_group_items_group", "group_id", "is_approved"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("study_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    subject_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False
-    )
-    document_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
-    )
-    shared_by_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    is_approved: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-
-    group: Mapped["StudyGroup"] = relationship(back_populates="items")
-    subject: Mapped["Subject"] = relationship()
-    document: Mapped["Document"] = relationship()
-    shared_by: Mapped["User"] = relationship()
-
-
-class StudyGroupInvite(TimestampMixin, Base):
-    """24-hour rotating invite code for a Study Group."""
-
-    __tablename__ = "study_group_invites"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("study_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    used_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=text("0"), nullable=False
-    )
-    is_active: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true"), nullable=False
-    )
-    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
-    )
-
-    group: Mapped["StudyGroup"] = relationship(back_populates="invites")
-
-
-class StudyGroupJoinRequest(TimestampMixin, Base):
-    """Join request for private discoverable Study Groups."""
-
-    __tablename__ = "study_group_join_requests"
-    __table_args__ = (
-        UniqueConstraint("group_id", "user_id", name="uq_study_group_join_req"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("study_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
-    message: Mapped[str | None] = mapped_column(Text)
-    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )

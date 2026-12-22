@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from acadmess.auth.scope import AccessScope
-from acadmess.db.models import CourseUnit, SemesterCourse, Subject
+from acadmess.db.models import CourseUnit, Subject
 
 
 class CourseService:
@@ -102,120 +102,6 @@ class CourseService:
                 return []
             stmt = stmt.where(Subject.id.in_(scope.allowed_subject_ids))
         return list(session.scalars(stmt).all())
-
-    def assign_semester_course(
-        self,
-        session: Session,
-        *,
-        university: str,
-        program: str,
-        semester: int,
-        subject_code: str,
-        is_elective: bool = False,
-        elective_group: str | None = None,
-        workspace_id: uuid.UUID | None = None,
-    ) -> SemesterCourse:
-        if not (1 <= semester <= 8):
-            raise ValueError("semester must be between 1 and 8.")
-        uni = university.strip()
-        prog = program.strip()
-        subj = self.get_subject_by_code(
-            session,
-            subject_code,
-            university=None if workspace_id is not None else uni,
-            workspace_id=workspace_id,
-        )
-        if subj is None:
-            raise ValueError(f"Subject {subject_code!r} at {uni!r} not found.")
-
-        target_ws_id = workspace_id if workspace_id is not None else subj.workspace_id
-        existing_stmt = select(SemesterCourse).where(
-            SemesterCourse.program == prog,
-            SemesterCourse.semester == semester,
-            SemesterCourse.subject_id == subj.id,
-        )
-        if target_ws_id is not None:
-            existing_stmt = existing_stmt.where(SemesterCourse.workspace_id == target_ws_id)
-        else:
-            existing_stmt = existing_stmt.where(SemesterCourse.university == uni)
-        existing = session.scalar(existing_stmt)
-        if existing is not None:
-            existing.is_elective = is_elective
-            existing.elective_group = elective_group
-            session.flush()
-            return existing
-
-        offering = SemesterCourse(
-            workspace_id=target_ws_id,
-            university=subj.university or uni,
-            program=prog,
-            semester=semester,
-            subject_id=subj.id,
-            is_elective=is_elective,
-            elective_group=elective_group,
-        )
-        session.add(offering)
-        session.flush()
-        return offering
-
-    def list_semester_courses(
-        self,
-        session: Session,
-        *,
-        university: str | None = None,
-        program: str | None = None,
-        semester: int | None = None,
-        workspace_id: uuid.UUID | None = None,
-    ) -> list[SemesterCourse]:
-        stmt = select(SemesterCourse).order_by(
-            SemesterCourse.university,
-            SemesterCourse.program,
-            SemesterCourse.semester,
-        )
-        if workspace_id is not None:
-            stmt = stmt.where(SemesterCourse.workspace_id == workspace_id)
-        if university:
-            stmt = stmt.where(SemesterCourse.university == university.strip())
-        if program:
-            stmt = stmt.where(SemesterCourse.program == program.strip())
-        if semester is not None:
-            stmt = stmt.where(SemesterCourse.semester == semester)
-        return list(session.scalars(stmt).all())
-
-    def update_semester_course(
-        self,
-        session: Session,
-        offering_id,
-        *,
-        is_elective: bool | None = None,
-        elective_group: str | None = None,
-        update_elective_group: bool = False,
-        semester: int | None = None,
-    ) -> SemesterCourse:
-        offering = session.scalar(
-            select(SemesterCourse).where(SemesterCourse.id == offering_id)
-        )
-        if offering is None:
-            raise ValueError(f"Curriculum offering {offering_id} not found.")
-        if semester is not None:
-            if not (1 <= semester <= 8):
-                raise ValueError("semester must be between 1 and 8.")
-            offering.semester = semester
-        if is_elective is not None:
-            offering.is_elective = is_elective
-        if update_elective_group:
-            offering.elective_group = elective_group
-        session.flush()
-        return offering
-
-    def delete_semester_course(self, session: Session, offering_id) -> None:
-        offering = session.scalar(
-            select(SemesterCourse).where(SemesterCourse.id == offering_id)
-        )
-        if offering is None:
-            raise ValueError(f"Curriculum offering {offering_id} not found.")
-        session.delete(offering)
-        session.flush()
 
     def create_unit(
         self,
