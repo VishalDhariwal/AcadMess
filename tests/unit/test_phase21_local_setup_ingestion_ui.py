@@ -161,3 +161,56 @@ def test_saved_ngrok_autostarts_and_oauth_metadata_uses_live_base_url(monkeypatc
     assert resource_metadata["authorization_servers"] == [
         "https://assigned.ngrok-free.dev/"
     ]
+    from mcp.server.transport_security import TransportSecurityMiddleware
+
+    ts_mw = TransportSecurityMiddleware(app.state.mcp_transport_security)
+    assert ts_mw._validate_host("assigned.ngrok-free.dev") is True
+    assert "assigned.ngrok-free.dev" in app.state.mcp_transport_security.allowed_hosts
+
+
+def test_materials_card_paginates_and_legacy_routes_redirect() -> None:
+    from acadmess.api.ui.pages_portal import (
+        portal_materials_redirect,
+        portal_subjects_redirect,
+    )
+
+    ctx = SimpleNamespace(
+        active_workspace=None,
+        user=None,
+        can_edit_courses=False,
+    )
+    docs = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            title=f"Lecture {i}",
+            source_filename=f"lecture_{i}.pdf",
+            doc_type="slides",
+            created_at=datetime.now(UTC),
+            subject=SimpleNamespace(code="CS101", name="Computer Science"),
+            is_published=True,
+            ingestion_status="ready",
+            version_number=1,
+        )
+        for i in range(1, 6)
+    ]
+
+    rendered = _render_materials_card(
+        ctx,
+        PortalSnapshot(docs=docs),
+        page=2,
+        per_page=2,
+    )
+    assert "Lecture 3" in rendered
+    assert "Lecture 4" in rendered
+    assert "Lecture 1" not in rendered
+    assert "Lecture 5" not in rendered
+    assert "Showing 3&ndash;4 of 5" in rendered
+    assert "&larr; Prev" in rendered
+    assert "Next &rarr;" in rendered
+
+    subj_redir = portal_subjects_redirect()
+    mat_redir = portal_materials_redirect(q="linear")
+    assert subj_redir.status_code == 302
+    assert subj_redir.headers["location"] == "/app"
+    assert mat_redir.status_code == 302
+    assert mat_redir.headers["location"] == "/app?q=linear#materials"

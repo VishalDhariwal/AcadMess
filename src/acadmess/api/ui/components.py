@@ -1,4 +1,4 @@
-"""Reusable SaaS App Shell components: Sidebar, Topbar, Modals, and shared UI scripts."""
+"""Reusable Minimalist App Shell components: Frosted Topbar, Modals, and shared UI scripts."""
 
 # HTML and JavaScript templates are intentionally kept as readable markup.
 # ruff: noqa: E501
@@ -8,16 +8,10 @@ import html
 from acadmess.api.deps import PortalContext
 from acadmess.api.ui.icons import (
     brand_logo_data_uri,
-    icon_bell,
     icon_book,
-    icon_brand_logo,
     icon_database,
-    icon_file,
-    icon_home,
     icon_link,
-    icon_menu,
     icon_search,
-    icon_settings,
     icon_upload,
 )
 from acadmess.api.ui.security import json_for_html_script
@@ -36,154 +30,41 @@ def _nav_link(href: str, icon_svg: str, label: str, key: str, active_nav: str) -
     return f'<a class="{cls}" href="{esc(href)}"{current}>{icon_svg}<span>{esc(label)}</span></a>'
 
 
-def render_sidebar(
+def render_topbar(
     ctx: PortalContext,
     *,
-    active_nav: str,
-    quota: QuotaUsage | None,
+    active_nav: str = "library",
+    search_query: str = "",
 ) -> str:
-    if ctx.container.settings.deployment_mode == "local":
-        primary_nav = "".join(
-            [
-                _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
-                _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
-                _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
-                _nav_link("/ui/connect", icon_link(), "Integrations", "connect", active_nav),
-            ]
-        )
-        return f"""
-<aside class="sidebar" id="app-sidebar">
-  <div><a class="brand-row" href="/app"><span class="brand-mark">{icon_brand_logo(26)}</span><span>Acadmess</span></a>
-    <div class="nav-section-lbl">Personal Workspace</div>
-    <nav class="nav-list" aria-label="Local Navigation">{primary_nav}</nav>
-  </div>
-</aside>"""
-
-    primary_nav = "".join(
+    library_active = (
+        "library"
+        if active_nav in {"library", "dashboard", "subjects", "materials"}
+        else active_nav
+    )
+    nav_html = "".join(
         [
-            _nav_link("/app", icon_home(), "Dashboard", "dashboard", active_nav),
-            _nav_link("/ui/subjects", icon_book(), "Subjects", "subjects", active_nav),
-            _nav_link("/ui/materials", icon_file(), "Materials", "materials", active_nav),
-            _nav_link("/ui/connect", icon_link(), "LLM Connection", "connect", active_nav),
-            _nav_link("/ui/settings", icon_settings(), "Settings", "settings", active_nav),
+            _nav_link("/app", icon_book(16), "Library", "library", library_active),
+            _nav_link("/ui/connect", icon_link(16), "Connect AI", "connect", library_active),
         ]
     )
-
-    groups_nav = ""
-    uni_nav = ""
-
-    storage_card = ""
-    if quota is not None:
-        is_unlimited = quota.max_storage_bytes <= 0
-        fill_color = "#dc2626" if (not is_unlimited and quota.percent_used >= 90) else "#2563eb"
-        meta_txt = (
-            f"{quota.used_mb} MB used &middot; Unlimited"
-            if is_unlimited
-            else f"{quota.used_mb} MB of {quota.max_mb:g} MB used &middot; {quota.percent_used}%"
-        )
-        storage_card = f"""
-<div class="storage-box">
-  <div class="storage-title">Storage</div>
-  <div class="storage-meta">
-    {meta_txt}
-  </div>
-  <div class="progress-track">
-    <div class="progress-fill" style="width:{quota.percent_used}%;background:{fill_color};"></div>
-  </div>
-  <a class="storage-manage" href="/ui/settings">Manage</a>
-</div>"""
-
     return f"""
-<aside class="sidebar" id="app-sidebar">
-  <div>
-    <a class="brand-row" href="/app">
-      <span class="brand-mark">{icon_brand_logo(26)}</span>
-      <span>Acadmess</span>
-    </a>
-    <nav class="nav-list" aria-label="Primary Navigation">
-      {primary_nav}
-    </nav>
-    {groups_nav}
-    {uni_nav}
-  </div>
-  {storage_card}
-</aside>"""
-
-
-def render_topbar(ctx: PortalContext, *, search_query: str = "") -> str:
-    if ctx.container.settings.deployment_mode == "local":
-        return f"""
-<header class="topbar"><div class="topbar-left">
-  <button type="button" class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Open menu">{icon_menu()}</button>
-  <div class="search-shell"><span class="search-ico">{icon_search(15)}</span>
-    <input id="global-search-input" type="search" value="{esc(search_query)}" placeholder="Search subjects, materials..." autocomplete="off" />
-  </div></div><div class="topbar-right"><a class="btn btn-primary" href="/ui/connect">Integrations</a></div></header>"""
-
-    display_name = "Admin"
-    email = ""
-    if ctx.user is not None:
-        display_name = ctx.user.full_name.strip() or ctx.user.email.split("@")[0]
-        email = ctx.user.email
-    initial = esc((display_name[:1] or "A").upper())
-    logout_href = "/logout" if ctx.memberships else "/admin/logout"
-    show_logout = ctx.container.settings.org_mode or ctx.user is not None
-
-    join_item = (
-        '<button type="button" class="popover-item" '
-        'onclick="openModal(\'create-group-modal\')">+ Create Study Group...</button>'
-        '<button type="button" class="popover-item" '
-        'onclick="openModal(\'join-invite-modal\')">Join Group / University...</button>'
-        if ctx.user is not None
-        else ""
-    )
-    logout_item = (
-        f'<a class="popover-item danger" href="{logout_href}">Sign out</a>'
-        if show_logout
-        else ""
-    )
-
-    return f"""
-<header class="topbar">
-  <div class="topbar-left">
-    <button type="button" class="mobile-menu-btn" onclick="toggleSidebar()"
-      aria-label="Open menu">{icon_menu()}</button>
-    <div class="search-shell">
-      <span class="search-ico">{icon_search(15)}</span>
-      <input id="global-search-input" type="search" value="{esc(search_query)}"
-        placeholder="Search subjects, materials..." autocomplete="off" />
-      <span class="kbd-hint">&#8984;K</span>
+<header class="app-topbar">
+  <div class="app-topbar-inner">
+    <div class="topbar-brand-group">
+      <a class="brand-row" href="/app">
+        <img class="brand-logo-img" src="{brand_logo_data_uri()}" alt="Acadmess logo" />
+        <span>Acadmess</span>
+      </a>
     </div>
-  </div>
-  <div class="topbar-right">
-    <button type="button" class="icon-btn" id="jobs-bell-btn"
-      aria-label="Ingestion activity" onclick="togglePopover('jobs-popover')">
-      {icon_bell(18)}
-      <span class="notif-dot" id="jobs-notif-dot"></span>
-    </button>
-    <div class="popover" id="jobs-popover" style="right:48px;width:320px;">
-      <div class="popover-hdr">Background Ingestion Jobs</div>
-      <div id="jobs-popover-body" style="padding:8px 10px;font-size:0.82rem;color:var(--muted);">
-        Loading recent jobs...
+    <nav class="app-nav" aria-label="Main Navigation">{nav_html}</nav>
+    <div class="topbar-right">
+      <div class="search-shell">
+        <span class="search-ico">{icon_search(15)}</span>
+        <input id="global-search-input" type="search" value="{esc(search_query)}"
+          placeholder="Search library..." aria-label="Search library" />
+        <span class="kbd-hint">&#8984;K</span>
       </div>
     </div>
-
-    <details class="account-menu">
-      <summary class="user-trigger">
-      <span class="avatar">{initial}</span>
-      <span>{esc(display_name)}</span>
-      <span style="color:var(--muted);font-size:0.75rem;">&#9662;</span>
-      </summary>
-    <div class="popover" id="user-popover" aria-label="Account menu">
-      <div class="popover-hdr">
-        <div style="color:var(--text);font-size:0.84rem;">{esc(display_name)}</div>
-        <div style="font-weight:500;">{esc(email or 'Local Admin')} &middot; {esc(ctx.role)}</div>
-      </div>
-      {join_item}
-      <a class="popover-item" href="/ui/connect">Connect ChatGPT / Claude</a>
-      <a class="popover-item" href="/ui/settings">Workspace Settings</a>
-      {logout_item}
-    </div>
-    </details>
   </div>
 </header>"""
 
@@ -195,227 +76,137 @@ def render_modals(
     default_uni: str,
     uni_readonly: bool,
 ) -> str:
-    upload_modal = ""
-    if ctx.can_edit_courses:
-        upload_add_subject = (
-            '<button type="button" class="btn btn-outline btn-sm" '
-            'onclick="openModal(\'subject-modal\')">+ Subject</button>'
-            if ctx.can_create_subject
-            else ""
+    no_subj_banner = (
+        ""
+        if subject_options_html
+        else (
+            '<div class="hint-banner">No subjects yet. '
+            '<button type="button" class="text-action" onclick="openModal(\'subject-modal\')">'
+            "Create your first subject</button> before uploading.</div>"
         )
-        upload_modal = f"""
-<div class="modal-backdrop" id="upload-modal">
+    )
+    upload_modal = f"""
+<div class="modal-backdrop" id="upload-modal" role="dialog" aria-modal="true" aria-label="Upload Course Material">
   <div class="modal-card">
     <div class="modal-hdr">
-      <h2 class="modal-title">Upload Material</h2>
-      <button type="button" class="icon-btn" onclick="closeModal('upload-modal')">&times;</button>
+      <h2 class="modal-title">Upload Course Material</h2>
+      <button type="button" class="icon-btn" aria-label="Close" onclick="closeModal('upload-modal')">&times;</button>
     </div>
+    {no_subj_banner}
     <form id="modal-upload-form">
       <div class="dropzone" id="upload-dropzone">
-        <input id="modal-upload-file" type="file" name="file" accept=".pdf,.pptx,.docx"
-          multiple required />
+        <input type="file" id="modal-upload-file" name="file" accept=".pdf,.pptx,.docx" multiple />
         <div style="color:var(--accent);margin-bottom:6px;">{icon_upload(24)}</div>
-        <div style="font-weight:600;font-size:0.9rem;">
-          Click or drag &amp; drop PDF, PPTX, or DOCX files here
+        <div style="font-weight:700;font-size:0.94rem;" id="dropzone-file-label">
+          Drop PDF, PPTX, or DOCX files here, or click to browse
         </div>
-        <div id="dropzone-file-label"
-          style="font-size:0.8rem;color:var(--muted);margin-top:4px;">
-          Max {ctx.container.settings.max_upload_mb} MB per file &middot;
-          Select multiple files &middot; Starts as Draft
+        <div style="font-size:0.8rem;color:var(--muted);margin-top:4px;">
+          Select multiple files to queue them automatically in the background
         </div>
       </div>
+      <div id="modal-upload-queue" style="display:none;margin-top:10px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;max-height:150px;overflow:auto;font-size:0.83rem;"></div>
+
       <div class="grid-2" style="margin-top:8px;">
         <div>
-          <label class="form-label">Subject</label>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <select class="form-select" name="subject_code" id="modal-upload-subject"
-              style="min-width:0;flex:1;" required>
-              {subject_options_html}
-            </select>
-            {upload_add_subject}
-          </div>
+          <label class="form-label">Subject
+            <button type="button" class="text-action" style="font-size:0.78rem;margin-left:6px;"
+              onclick="openModal('subject-modal')">+ New</button>
+          </label>
+          <select class="form-select" id="modal-upload-subject" name="subject_code" required>
+            {subject_options_html}
+          </select>
         </div>
         <div>
-          <label class="form-label">Unit (optional)</label>
-          <select class="form-select" name="unit_order" id="modal-upload-unit">
+          <label class="form-label">Course Unit (optional)</label>
+          <select class="form-select" id="modal-upload-unit" name="unit_order">
             <option value="">(No Unit)</option>
           </select>
         </div>
       </div>
-      <div class="grid-2">
-        <div>
-          <label class="form-label">Document Type</label>
-          <select class="form-select" name="doc_type">
-            <option value="slides">slides</option>
-            <option value="textbook">textbook</option>
-            <option value="notes">notes</option>
-            <option value="lab">lab</option>
-            <option value="paper">paper</option>
-          </select>
-        </div>
-        <div>
-          <label class="form-label">Order</label>
-          <input class="form-input" type="number" name="doc_order" value="1" min="0" />
-        </div>
+
+      <div>
+        <input type="hidden" name="doc_order" value="1" />
+        <label class="form-label">Document Type</label>
+        <select class="form-select" name="doc_type">
+          <option value="slides">Slides</option>
+          <option value="notes">Notes</option>
+          <option value="syllabus">Syllabus</option>
+          <option value="assignment">Assignment</option>
+          <option value="exam_paper">Exam Paper</option>
+          <option value="textbook">Textbook</option>
+        </select>
       </div>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
-        <input type="checkbox" id="toggle-new-version" />
-        Upload as a new version of an existing document
-      </label>
-      <div id="modal-parent-wrap" style="display:none;">
-        <label class="form-label">Existing Document</label>
-        <select class="form-select" name="parent_document_id" id="modal-upload-parent">
+
+      <div class="upload-options-row">
+        <label class="opt-pill">
+          <input class="opt-pill-input" type="checkbox" name="is_published" id="modal-upload-publish" checked />
+          <span class="opt-pill-btn">Publish</span>
+          <span class="opt-pill-tip">Make this document searchable by connected AI assistants right away.</span>
+        </label>
+        <label class="opt-pill">
+          <input class="opt-pill-input" type="checkbox" name="text_only" id="modal-upload-text-only" />
+          <span class="opt-pill-btn">Text only</span>
+          <span class="opt-pill-tip">Fastest extraction for text-heavy PDFs. Slides and figures won&apos;t be rendered.</span>
+        </label>
+        <label class="opt-pill">
+          <input class="opt-pill-input" type="checkbox" name="deep_extraction" id="modal-upload-deep" />
+          <span class="opt-pill-btn">Deep extraction</span>
+          <span class="opt-pill-tip">Extracts complex layouts, tables, diagrams, and equations (slower).</span>
+        </label>
+        <label class="opt-pill">
+          <input class="opt-pill-input" type="checkbox" id="toggle-new-version" />
+          <span class="opt-pill-btn">New version</span>
+          <span class="opt-pill-tip">Upload as a new draft version of an existing document.</span>
+        </label>
+      </div>
+      <div id="modal-parent-wrap" style="display:none;margin-top:10px;">
+        <label class="form-label" style="margin-top:2px;">Parent Document</label>
+        <select class="form-select" id="modal-upload-parent" name="parent_document_id">
           <option value="">Select existing document...</option>
         </select>
       </div>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:10px;">
-        <input type="checkbox" id="modal-upload-publish" name="is_published" value="true" />
-        Publish immediately (unchecked = staged as Draft for review)
-      </label>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-        <input type="checkbox" id="modal-upload-text-only" name="text_only" value="true" />
-        Text only (skip images &amp; OCR for faster processing)
-      </label>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-        <input type="checkbox" id="modal-upload-deep" name="deep_extraction" value="true" />
-        Deep understanding extraction (tables, layout &amp; equations &mdash; slower)
-      </label>
-      <div id="modal-upload-queue"
-        style="display:none;margin-top:12px;max-height:190px;overflow-y:auto;
-               border:1px solid var(--border);border-radius:10px;padding:8px 10px;
-               background:var(--bg-soft,#f8fafc);font-size:0.82rem;"></div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;">
-        <button type="submit" id="modal-upload-submit"
-          class="btn btn-primary">Upload &amp; Process</button>
-        <button type="button" id="modal-upload-cancel" class="btn btn-outline"
-          onclick="closeModal('upload-modal')">Cancel</button>
-        <button type="button" id="modal-upload-refresh" class="btn btn-outline"
-          style="display:none;" onclick="location.reload()">Refresh Page</button>
+
+      <div style="margin-top:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary" id="modal-upload-submit">Upload &amp; Process</button>
+        <button type="button" class="btn btn-outline" id="modal-upload-cancel" onclick="closeModal('upload-modal')">Cancel</button>
+        <button type="button" class="btn btn-outline" id="modal-upload-refresh" style="display:none;" onclick="location.reload()">Refresh Page</button>
         <span id="modal-upload-status" class="status-msg"></span>
       </div>
     </form>
   </div>
 </div>"""
 
-    subject_modal = ""
-    if ctx.can_create_subject:
-        ro_attr = "readonly" if uni_readonly else ""
-        subject_modal = f"""
-<div class="modal-backdrop" id="subject-modal">
+    ro_attr = "readonly" if uni_readonly else ""
+    subject_modal = f"""
+<div class="modal-backdrop" id="subject-modal" role="dialog" aria-modal="true" aria-label="Create Subject">
   <div class="modal-card" style="max-width:460px;">
     <div class="modal-hdr">
-      <h2 class="modal-title">Add Subject</h2>
-      <button type="button" class="icon-btn" onclick="closeModal('subject-modal')">&times;</button>
+      <h2 class="modal-title">New Subject</h2>
+      <button type="button" class="icon-btn" aria-label="Close" onclick="closeModal('subject-modal')">&times;</button>
     </div>
     <form id="modal-subject-form">
-      <label class="form-label">Workspace / University</label>
-      <input class="form-input" name="university" value="{esc(default_uni)}" {ro_attr} required />
+      <input type="hidden" name="university" value="{esc(default_uni)}" {ro_attr} />
       <label class="form-label">Subject Code</label>
-      <input class="form-input" name="code" placeholder="CSET334" required />
-      <label class="form-label">Course Name</label>
-      <input class="form-input" name="name" placeholder="Application Of AI" required />
-      <label class="form-label">Term (optional)</label>
-      <input class="form-input" name="term" placeholder="Odd Semester 2026" />
-      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
+      <input class="form-input" name="code" placeholder="CS101" required />
+      <label class="form-label">Subject Name</label>
+      <input class="form-input" name="name" placeholder="Computer Systems" required />
+      <label class="form-label">Term / Semester (optional)</label>
+      <input class="form-input" name="term" placeholder="Spring 2026" />
+      <div style="margin-top:16px;display:flex;align-items:center;gap:10px;">
         <button type="submit" class="btn btn-primary">Create Subject</button>
-        <button type="button" class="btn btn-outline"
-          onclick="closeModal('subject-modal')">Cancel</button>
+        <button type="button" class="btn btn-outline" onclick="closeModal('subject-modal')">Cancel</button>
         <span id="modal-subject-status" class="status-msg"></span>
       </div>
     </form>
   </div>
 </div>"""
 
-    join_modal = ""
-    if ctx.user is not None:
-        join_modal = """
-<div class="modal-backdrop" id="create-group-modal">
-  <div class="modal-card" style="max-width:440px;">
-    <div class="modal-hdr">
-      <h2 class="modal-title">Create Study Group</h2>
-      <button type="button" class="icon-btn"
-        onclick="closeModal('create-group-modal')">&times;</button>
-    </div>
-    <p style="margin:0 0 12px;font-size:0.86rem;color:var(--muted);">
-      Create a Study Group inside your Personal Account with a 24-hour rotating invite code.
-      Members share only items from their Personal Library.
-    </p>
-    <form id="modal-group-form">
-      <label class="form-label">Group Name</label>
-      <input class="form-input" name="name"
-        placeholder="e.g. Sem 5 Algorithms Prep" minlength="2" maxlength="120" required />
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
-        <input type="checkbox" name="is_discoverable" checked />
-        Discoverable in Study Group search
-      </label>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-        <input type="checkbox" name="is_public" />
-        Public group (anyone can join directly without code/approval)
-      </label>
-      <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-        <input type="checkbox" name="require_publish_approval" />
-        Require leader confirmation before members&apos; notes go Published
-      </label>
-      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
-        <button type="submit" class="btn btn-primary">Create Group</button>
-        <button type="button" class="btn btn-outline"
-          onclick="closeModal('create-group-modal')">Cancel</button>
-        <span id="modal-group-status" class="status-msg"></span>
-      </div>
-    </form>
-  </div>
-</div>
-<div class="modal-backdrop" id="join-invite-modal">
-  <div class="modal-card" style="max-width:440px;">
-    <div class="modal-hdr">
-      <h2 class="modal-title">Join Study Group or University</h2>
-      <button type="button" class="icon-btn"
-        onclick="closeModal('join-invite-modal')">&times;</button>
-    </div>
-    <p style="margin:0 0 12px;font-size:0.86rem;color:var(--muted);">
-      Enter a 24-hour Study Group code (<code>GRP-...</code>) or a University student invite code.
-    </p>
-    <form id="modal-join-form">
-      <label class="form-label">Invite Code</label>
-      <input class="form-input" name="code" placeholder="e.g. GRP-A1B2C3D4" required />
-      <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
-        <button type="submit" class="btn btn-primary">Join Workspace</button>
-        <button type="button" class="btn btn-outline"
-          onclick="closeModal('join-invite-modal')">Cancel</button>
-        <span id="modal-join-status" class="status-msg"></span>
-      </div>
-    </form>
-  </div>
-</div>
-<div class="modal-backdrop" id="share-personal-modal">
-  <div class="modal-card share-personal-dialog" role="dialog" aria-modal="true" aria-labelledby="share-personal-title">
-    <div class="modal-hdr">
-      <h2 class="modal-title" id="share-personal-title">Add from Personal Library</h2>
-      <button type="button" class="icon-btn"
-        aria-label="Close dialog" onclick="closeModal('share-personal-modal')">&times;</button>
-    </div>
-    <p class="share-personal-intro">Choose a whole subject or expand it to select individual files.</p>
-    <p class="share-personal-privacy"><span aria-hidden="true">&#128274;</span><span>Only the selected documents will be shared. Your remaining personal materials stay private.</span></p>
-    <label class="share-personal-search" for="share-personal-search">
-      {icon_search(16)}
-      <input class="form-input" id="share-personal-search" type="search" placeholder="Search subjects or files" autocomplete="off" />
-    </label>
-    <form id="modal-share-personal-form">
-      <div id="share-personal-list" class="share-personal-list" aria-live="polite">
-        Loading your personal subjects...
-      </div>
-      <p class="share-approval-note" id="share-approval-note"></p>
-      <div class="share-personal-actions">
-        <button type="submit" class="btn btn-primary">Share selected materials</button>
-        <button type="button" class="btn btn-outline"
-          onclick="closeModal('share-personal-modal')">Cancel</button>
-        <span id="modal-share-status" class="status-msg" role="status" aria-live="polite"></span>
-      </div>
-    </form>
-  </div>
+    lightbox_modal = """
+<div class="lightbox-backdrop" id="guide-lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview" onclick="closeGuideLightbox()">
+  <img class="lightbox-img" id="guide-lightbox-img" src="" alt="Screenshot preview" />
 </div>"""
 
-    return upload_modal + subject_modal + join_modal
+    return upload_modal + subject_modal + lightbox_modal
 
 
 def render_app_shell(
@@ -433,8 +224,7 @@ def render_app_shell(
     search_query: str = "",
     extra_script: str = "",
 ) -> str:
-    sidebar_html = render_sidebar(ctx, active_nav=active_nav, quota=quota)
-    topbar_html = render_topbar(ctx, search_query=search_query)
+    topbar_html = render_topbar(ctx, active_nav=active_nav, search_query=search_query)
     modals_html = render_modals(
         ctx,
         subject_options_html=subject_options_html,
@@ -457,21 +247,18 @@ def render_app_shell(
 </head>
 <body>
   <div class="app-shell">
-    {sidebar_html}
-    <div class="main-col">
-      {topbar_html}
-      <main class="content-wrap">
-        <div id="bg-jobs-banner" class="bg-jobs-banner" hidden aria-live="polite">
-          <div class="bg-jobs-top">
-            <span id="bg-jobs-title">Processing documents in background...</span>
-            <button type="button" class="btn btn-outline btn-sm" id="bg-jobs-refresh" style="display:none;" onclick="location.reload()">Refresh</button>
-          </div>
-          <div id="bg-jobs-meta" class="bg-jobs-meta"></div>
-          <div class="bg-jobs-track"><div id="bg-jobs-fill" class="bg-jobs-fill" style="width:12%;"></div></div>
+    {topbar_html}
+    <main class="content-wrap">
+      <div id="bg-jobs-banner" class="bg-jobs-banner" hidden aria-live="polite">
+        <div class="bg-jobs-top">
+          <span id="bg-jobs-title">Processing documents in background...</span>
+          <button type="button" class="btn btn-outline btn-sm" id="bg-jobs-refresh" style="display:none;" onclick="location.reload()">Refresh</button>
         </div>
-        {body_html}
-      </main>
-    </div>
+        <div id="bg-jobs-meta" class="bg-jobs-meta"></div>
+        <div class="bg-jobs-track"><div id="bg-jobs-fill" class="bg-jobs-fill" style="width:12%;"></div></div>
+      </div>
+      {body_html}
+    </main>
   </div>
   {modals_html}
 <script type="application/json" id="portal-ui-data">{portal_json}</script>
@@ -487,10 +274,6 @@ function internalUuidPath(prefix, rawId) {{
   return prefix + encodeURIComponent(id);
 }}
 
-function toggleSidebar() {{
-  document.getElementById('app-sidebar')?.classList.toggle('open');
-}}
-
 function openModal(id) {{
   closeAllPopovers();
   const el = document.getElementById(id);
@@ -501,6 +284,20 @@ function closeModal(id) {{
   document.getElementById(id)?.classList.remove('open');
 }}
 
+function openGuideLightbox(src, alt) {{
+  const box = document.getElementById('guide-lightbox');
+  const img = document.getElementById('guide-lightbox-img');
+  if (box && img && src) {{
+    img.src = src;
+    img.alt = alt || 'Screenshot preview';
+    box.classList.add('open');
+  }}
+}}
+
+function closeGuideLightbox() {{
+  document.getElementById('guide-lightbox')?.classList.remove('open');
+}}
+
 function openUploadModalFromEl(el) {{
   if (!el) return;
   openUploadModal(
@@ -509,6 +306,7 @@ function openUploadModalFromEl(el) {{
     el.dataset.parentDocId || ''
   );
 }}
+
 function openUploadModal(subjectCode, uni, parentDocId) {{
   openModal('upload-modal');
   const queueBox = document.getElementById('modal-upload-queue');
@@ -550,7 +348,6 @@ function closeAllPopovers() {{
     p.classList.remove('open');
     p.setAttribute('aria-hidden', 'true');
   }});
-  document.querySelectorAll('details.account-menu[open]').forEach(menu => menu.removeAttribute('open'));
   document.querySelectorAll('[aria-controls][aria-expanded="true"]').forEach(trigger => {{
     trigger.setAttribute('aria-expanded', 'false');
   }});
@@ -579,9 +376,6 @@ function toggleRowMenu(btn) {{
 }}
 
 document.addEventListener('click', (e) => {{
-  document.querySelectorAll('details.account-menu[open]').forEach(menu => {{
-    if (!menu.contains(e.target)) menu.removeAttribute('open');
-  }});
   if (!e.target.closest('.topbar-right') && !e.target.closest('.row-menu-wrap')) {{
     closeAllPopovers();
   }}
@@ -597,22 +391,17 @@ document.addEventListener('keydown', (e) => {{
     if (inp) {{ inp.focus(); inp.select(); }}
   }} else if (e.key === 'Escape') {{
     closeAllPopovers();
-    document.querySelectorAll('details.account-menu[open]').forEach(menu => menu.removeAttribute('open'));
+    closeGuideLightbox();
     document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
   }}
 }});
 
 const globalSearch = document.getElementById('global-search-input');
 if (globalSearch) {{
-  globalSearch.addEventListener('input', () => {{
-    if (typeof window.applyPageSearch === 'function') {{
-      window.applyPageSearch(globalSearch.value.trim().toLowerCase());
-    }}
-  }});
   globalSearch.addEventListener('keydown', (e) => {{
-    if (e.key === 'Enter' && typeof window.applyPageSearch !== 'function') {{
+    if (e.key === 'Enter') {{
       const q = globalSearch.value.trim();
-      window.location.href = '/ui/materials' + (q ? '?q=' + encodeURIComponent(q) : '');
+      window.location.href = '/app' + (q ? '?q=' + encodeURIComponent(q) : '') + '#materials';
     }}
   }});
 }}
@@ -686,17 +475,14 @@ async function loadRecentJobs() {{
   const fragment = document.createDocumentFragment();
   jobs.forEach(j => {{
     const row = document.createElement('div');
-    row.style.cssText = 'padding:7px 2px;border-bottom:1px solid #f3f4f6;';
+    row.style.cssText = 'padding:7px 2px;border-bottom:1px solid #f1f5f9;';
     const title = document.createElement('div');
     title.style.cssText = 'font-weight:600;color:var(--text);';
     const link = document.createElement('a');
     link.textContent = j.title || 'Document';
     const documentPath = internalUuidPath('/ui/documents/', j.document_id);
-    if (documentPath) {{
-      link.href = documentPath;
-    }} else {{
-      link.removeAttribute('href');
-    }}
+    if (documentPath) link.href = documentPath;
+    else link.removeAttribute('href');
     title.append(link);
     const meta = document.createElement('div');
     meta.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-top:3px;';
@@ -791,9 +577,7 @@ function renderSelectedQueuePreview(files) {{
       + (idx ? 'border-top:1px solid var(--border);' : '')
     );
     const nameEl = document.createElement('span');
-    nameEl.style.cssText = (
-      'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
-    );
+    nameEl.style.cssText = 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
     nameEl.textContent = f.name;
     const statusEl = document.createElement('span');
     statusEl.className = 'status-msg';
@@ -896,7 +680,7 @@ if (modalUploadForm) {{
     if (cancelBtn) cancelBtn.textContent = 'Run in Background';
     renderSelectedQueuePreview(files);
     const dot = document.getElementById('jobs-notif-dot');
-    if (dot) dot.classList.add('active');
+    if (dot) dot.classList.add('on');
 
     const baseFd = new FormData(e.target);
     const baseOrder = Number(baseFd.get('doc_order') || 1);
@@ -1023,223 +807,6 @@ if (modalSubjectForm) {{
         st.textContent = '';
       }} else {{ location.reload(); }}
     }} else {{
-      st.classList.add('err');
-      st.textContent = await res.text();
-    }}
-  }});
-}}
-
-const modalGroupForm = document.getElementById('modal-group-form');
-if (modalGroupForm) {{
-  modalGroupForm.addEventListener('submit', async (e) => {{
-    e.preventDefault();
-    const st = document.getElementById('modal-group-status');
-    const fd = new FormData(e.target);
-    const res = await fetch('/api/groups', {{
-      method: 'POST',
-      headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{
-        name: fd.get('name'),
-        is_discoverable: fd.has('is_discoverable'),
-        is_public: fd.has('is_public'),
-        require_publish_approval: fd.has('require_publish_approval')
-      }})
-    }});
-    if (res.ok) {{
-      const g = await res.json();
-      const groupPath = internalUuidPath('/ui/groups/', g.id);
-      if (groupPath) window.location.assign(groupPath);
-    }}
-    else {{
-      st.classList.add('err');
-      st.textContent = await res.text();
-    }}
-  }});
-}}
-
-async function openSharePersonalModal(groupId) {{
-  if (groupId) window.ACTIVE_GROUP_ID = groupId;
-  openModal('share-personal-modal');
-  const box = document.getElementById('share-personal-list');
-  const st = document.getElementById('modal-share-status');
-  const search = document.getElementById('share-personal-search');
-  const approvalNote = document.getElementById('share-approval-note');
-  if (st) {{ st.textContent = ''; st.classList.remove('err'); }}
-  if (!box) return;
-  box.textContent = 'Loading your personal subjects...';
-  if (search) search.value = '';
-  if (approvalNote) approvalNote.textContent = window.GROUP_REQUIRE_APPROVAL
-    ? 'New selections will be visible to other members after the group leader approves them.'
-    : 'Selected files will be available to group members after sharing.';
-  try {{
-    const res = await fetch('/api/workspaces/personal/subjects');
-    if (!res.ok) {{ box.textContent = 'Could not load Personal Library subjects. Please try again.'; return; }}
-    const subjects = await res.json();
-    if (!subjects.length) {{ box.textContent = 'No subjects found in your Personal Library yet.'; return; }}
-    box.replaceChildren();
-    subjects.forEach((subject) => {{
-      const wrap = document.createElement('section');
-      wrap.className = 'share-subject-row';
-      wrap.dataset.searchText = (subject.code + ' ' + subject.name + ' ' + subject.documents.map((doc) => doc.title).join(' ')).toLowerCase();
-      const heading = document.createElement('div');
-      heading.className = 'share-subject-heading';
-      const label = document.createElement('label');
-      const subjectCheck = document.createElement('input');
-      subjectCheck.type = 'checkbox';
-      subjectCheck.name = 'subj_ids';
-      subjectCheck.value = subject.id;
-      subjectCheck.disabled = !subject.documents.length;
-      const subjectTitle = document.createElement('span');
-      subjectTitle.className = 'share-subject-title';
-      subjectTitle.textContent = subject.code + ' — ' + subject.name + ' (' + subject.documents.length + ')';
-      label.append(subjectCheck, subjectTitle);
-      heading.append(label);
-
-      const documentList = document.createElement('div');
-      documentList.className = 'share-document-list';
-      subject.documents.forEach((doc) => {{
-        const row = document.createElement('label');
-        row.className = 'share-document-row';
-        const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.name = 'doc_ids';
-        check.value = doc.id;
-        check.dataset.subjectId = subject.id;
-        const shared = (window.GROUP_SHARED_DOCUMENTS || {{}})[doc.id];
-        check.disabled = Boolean(shared);
-        const title = document.createElement('span');
-        title.textContent = doc.title + (doc.total_pages ? ' · ' + doc.total_pages + ' pages' : '');
-        row.append(check, title);
-        if (shared) {{
-          row.classList.add('is-shared');
-          const state = document.createElement('span');
-          state.className = 'share-document-status';
-          state.textContent = shared.approved ? 'Already shared' : 'Pending approval';
-          row.append(state);
-        }} else if (window.GROUP_REQUIRE_APPROVAL) {{
-          const state = document.createElement('span');
-          state.className = 'share-document-status needs-approval';
-          state.textContent = 'Leader approval';
-          row.append(state);
-        }}
-        check.addEventListener('change', () => {{
-          const available = Array.from(documentList.querySelectorAll('input[name="doc_ids"]:not(:disabled)'));
-          const checked = available.filter((input) => input.checked);
-          subjectCheck.checked = available.length > 0 && checked.length === available.length;
-          subjectCheck.indeterminate = checked.length > 0 && checked.length < available.length;
-        }});
-        documentList.append(row);
-      }});
-
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'share-subject-toggle';
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.textContent = subject.documents.length ? 'Show files' : 'No ready files';
-      toggle.disabled = !subject.documents.length;
-      toggle.addEventListener('click', () => {{
-        const open = documentList.classList.toggle('open');
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.textContent = open ? 'Hide files' : 'Show files';
-      }});
-      heading.append(toggle);
-      subjectCheck.addEventListener('change', () => {{
-        documentList.querySelectorAll('input[name="doc_ids"]:not(:disabled)').forEach((input) => {{ input.checked = subjectCheck.checked; }});
-        subjectCheck.indeterminate = false;
-      }});
-      wrap.append(heading, documentList);
-      box.append(wrap);
-    }});
-  }} catch (error) {{
-    box.textContent = 'Could not load Personal Library subjects. Please try again.';
-  }}
-}}
-
-const modalShareForm = document.getElementById('modal-share-personal-form');
-if (modalShareForm) {{
-  document.getElementById('share-personal-search')?.addEventListener('input', (event) => {{
-    const query = event.currentTarget.value.trim().toLowerCase();
-    document.querySelectorAll('#share-personal-list .share-subject-row').forEach((row) => {{
-      row.hidden = !row.dataset.searchText.includes(query);
-    }});
-  }});
-  modalShareForm.addEventListener('submit', async (e) => {{
-    e.preventDefault();
-    const st = document.getElementById('modal-share-status');
-    const fd = new FormData(e.target);
-    const subjectIds = fd.getAll('subj_ids');
-    const selectedSubjects = new Set(subjectIds);
-    // A selected subject already means "share all ready files in this subject".
-    // Omit its checked child boxes to avoid sending the same documents twice
-    // and keep whole-subject selections independent of the per-file limit.
-    const docIds = Array.from(document.querySelectorAll(
-      '#share-personal-list input[name="doc_ids"]:checked'
-    ))
-      .filter((input) => !selectedSubjects.has(input.dataset.subjectId))
-      .map((input) => input.value);
-    if (!subjectIds.length && !docIds.length) {{
-      st.classList.add('err');
-      st.textContent = 'Select at least one subject or file.';
-      return;
-    }}
-    const targetGid = window.ACTIVE_GROUP_ID;
-    if (!targetGid) {{
-      st.classList.add('err');
-      st.textContent = 'Group ID missing.';
-      return;
-    }}
-    st.classList.remove('err');
-    st.textContent = 'Adding...';
-    const submit = modalShareForm.querySelector('button[type="submit"]');
-    if (submit) {{ submit.disabled = true; submit.textContent = 'Sharing…'; }}
-    try {{
-      const res = await fetch('/api/groups/' + targetGid + '/items', {{
-        method: 'POST',
-        headers: {{'Content-Type': 'application/json'}},
-        body: JSON.stringify({{ subject_ids: subjectIds, document_ids: docIds }})
-      }});
-      if (res.ok) {{ location.reload(); return; }}
-      st.classList.add('err');
-      st.textContent = await res.text();
-    }} catch (error) {{
-      st.classList.add('err');
-      st.textContent = 'Could not share selected materials. Check your connection and try again.';
-    }} finally {{
-      if (submit) {{ submit.disabled = false; submit.textContent = 'Share selected materials'; }}
-    }}
-  }});
-}}
-
-const modalJoinForm = document.getElementById('modal-join-form');
-if (modalJoinForm) {{
-  modalJoinForm.addEventListener('submit', async (e) => {{
-    e.preventDefault();
-    const st = document.getElementById('modal-join-status');
-    const fd = new FormData(e.target);
-    const code = String(fd.get('code') || '').trim();
-    if (code.toUpperCase().startsWith('GRP-')) {{
-      const res = await fetch('/api/groups/join-code', {{
-        method: 'POST',
-        headers: {{'Content-Type': 'application/json'}},
-        body: JSON.stringify({{ code }})
-      }});
-      if (res.ok) {{
-        const g = await res.json();
-        const groupPath = internalUuidPath('/ui/groups/', g.id);
-        if (groupPath) window.location.assign(groupPath);
-      }} else {{
-        st.classList.add('err');
-        st.textContent = await res.text();
-      }}
-      return;
-    }}
-    const res = await fetch('/api/workspaces/join-invite', {{
-      method: 'POST',
-      headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{ code }})
-    }});
-    if (res.ok) {{ window.location.href = '/app'; }}
-    else {{
       st.classList.add('err');
       st.textContent = await res.text();
     }}

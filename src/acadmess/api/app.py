@@ -38,6 +38,18 @@ _LOCAL_NGROK_HOST_PATTERNS = (
 )
 
 
+def register_allowed_mcp_host(
+    transport_sec: TransportSecuritySettings | None, base_url: str
+) -> None:
+    """Add a dynamically started tunnel hostname to MCP TransportSecuritySettings."""
+    if transport_sec is None:
+        return
+    parsed = urlparse(base_url)
+    for candidate in (parsed.netloc, parsed.hostname):
+        if candidate and candidate not in transport_sec.allowed_hosts:
+            transport_sec.allowed_hosts.append(candidate)
+
+
 def _rewrite_www_authenticate(header_value: str, public_base_url: str) -> str:
     """Keep RFC 9728 resource_metadata aligned with a dynamically started tunnel URL."""
     base = public_base_url.rstrip("/")
@@ -182,6 +194,7 @@ def create_app(
             enable_dns_rebinding_protection=True,
             allowed_hosts=allowed_hosts,
         )
+        register_allowed_mcp_host(transport_sec, cfg.public_base_url)
 
         mcp_server = create_mcp_server(
             mcp_handler,
@@ -202,6 +215,7 @@ def create_app(
             try:
                 tunnel_url = start_ngrok_tunnel(saved_token)
                 cfg.public_base_url = tunnel_url
+                register_allowed_mcp_host(mcp_server.settings.transport_security, tunnel_url)
             except Exception as exc:
                 # Keep the local server healthy even if ngrok is offline or token revoked.
                 logging.getLogger(__name__).warning("ngrok auto-start failed: %s", exc)
@@ -230,6 +244,9 @@ def create_app(
 
     app.state.container = active_container
     app.state.oauth_provider = oauth_provider
+    app.state.mcp_transport_security = (
+        mcp_server.settings.transport_security if mcp_server is not None else None
+    )
     app.include_router(oauth_router)
     app.include_router(courses_router)
     app.include_router(documents_router)

@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from acadmess.api.deps import PortalUiDep
 from acadmess.api.ui.components import esc, render_app_shell
 from acadmess.api.ui.data import PortalSnapshot, is_doc_published, load_portal_snapshot
-from acadmess.api.ui.icons import icon_book, icon_layers, icon_plus, icon_upload
+from acadmess.api.ui.icons import icon_book, icon_layers, icon_plus
 from acadmess.api.ui.pages_portal import _MATERIALS_FILTER_JS, _render_materials_card
 from acadmess.api.ui.security import json_for_html_script
 from acadmess.db.models import CourseUnit, Document, Subject
@@ -101,7 +101,7 @@ def subject_detail_page(
             published_count = sum(1 for doc in latest_docs if is_doc_published(doc))
             publish_target = published_count != len(latest_docs)
             publish_label = (
-                "Publish to ChatGPT" if publish_target else "Unpublish from ChatGPT"
+                "Publish to AI" if publish_target else "Unpublish"
             )
             doc_ids = esc(json_for_html_script([str(doc.id) for doc in latest_docs]))
             actions.append(
@@ -112,18 +112,11 @@ def subject_detail_page(
             )
     if ctx.can_edit_courses:
         actions.append(
-            f'<button type="button" class="btn btn-primary" '
-            f'data-subject-code="{esc(subj.code)}" '
-            f'data-university="{esc(subj.university)}" '
-            f'onclick="openUploadModalFromEl(this)">'
-            f"{icon_upload(15)}<span>Upload to {esc(subj.code)}</span></button>"
-        )
-        actions.append(
             f'<button type="button" class="btn btn-outline" '
             f'onclick="openModal(\'unit-modal\')">'
             f"{icon_plus(15)}<span>Add Unit</span></button>"
         )
-    actions.append('<a class="btn btn-outline" href="/ui/subjects">&larr; All Subjects</a>')
+    actions.append('<a class="btn btn-outline" href="/app">&larr; Library</a>')
 
     docs_by_unit: dict[uuid.UUID, int] = {}
     for d in subj_docs:
@@ -179,7 +172,7 @@ def subject_detail_page(
     )
     body_html = f"""
 <div style="font-size:0.83rem;color:var(--muted);margin-bottom:10px;">
-  <a href="/ui/subjects" style="color:var(--accent);font-weight:600;">Subjects</a>
+  <a href="/app" style="color:var(--accent);font-weight:600;">Library</a>
   <span> / {esc(subj.code)}</span>
 </div>
 <div class="hero-row">
@@ -244,7 +237,7 @@ document.getElementById('subject-unit-form')?.addEventListener('submit', async (
     html_doc = render_app_shell(
         ctx,
         title=f"{subj.code} — {subj.name}",
-        active_nav="subjects",
+        active_nav="library",
         body_html=body_html,
         quota=snap.quota,
         units_map=snap.units_map,

@@ -246,6 +246,8 @@ def slide_inspector(
     )
     body_html = f"""
 <div style="font-size:0.83rem;color:var(--muted);margin-bottom:10px;">
+  <a href="/app" style="color:var(--accent);font-weight:600;">Library</a>
+  <span> / </span>
   <a href="/ui/subjects/{doc.subject_id}" style="color:var(--accent);font-weight:600;">
     {esc(doc.subject.code)}</a>
   <span> / {esc(doc.title)}</span>
@@ -408,7 +410,7 @@ document.getElementById('new-version-form')?.addEventListener('submit', async (e
     html_doc = render_app_shell(
         ctx,
         title=doc.title,
-        active_nav="materials",
+        active_nav="library",
         body_html=body_html,
         quota=snap.quota,
         units_map=snap.units_map,
