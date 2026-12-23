@@ -358,6 +358,29 @@ def quick_document_inspector(doc_id: uuid.UUID, ctx: PortalUiDep) -> HTMLRespons
                 if p.rendered_image_key
                 else '<p class="badge">No image for this section.</p>'
             )
+            assets_list = (p.metadata_json or {}).get("assets", [])
+            crops_html = ""
+            if assets_list:
+                crop_items_list: list[str] = []
+                for a in assets_list:
+                    if not isinstance(a, dict):
+                        continue
+                    a_idx = int(a.get("asset_index", 0))
+                    a_type = str(a.get("asset_type", "figure")).title()
+                    a_title = f" &mdash; {esc(a['title'])}" if a.get("title") else ""
+                    crop_items_list.append(
+                        f'<div style="margin-top:10px;padding:10px;border:1px solid var(--border);'
+                        f'border-radius:var(--radius-sm);background:var(--surface-subtle);">'
+                        f'<div style="font-size:0.78rem;font-weight:700;margin-bottom:6px;">'
+                        f"Extracted {esc(a_type)} #{a_idx + 1}{a_title}"
+                        f"</div>"
+                        f'<img class="crop-img" style="cursor:zoom-in;" '
+                        f'src="/api/quick/{doc.id}/pages/{p.page_number}/assets/{a_idx}/image" '
+                        f'alt="Extracted figure" onclick="openGuideLightbox(this.src, this.alt)" />'
+                        f"</div>"
+                    )
+                crops_html = f'<div style="margin-top:12px;">{"".join(crop_items_list)}</div>'
+
             page_cards.append(
                 f"""
 <div class="card card-pad" id="qpage-{p.page_number}">
@@ -366,7 +389,7 @@ def quick_document_inspector(doc_id: uuid.UUID, ctx: PortalUiDep) -> HTMLRespons
     <strong>{esc(p.label or f'Page {p.page_number}')}</strong>
   </div>
   <div class="slide-split">
-    <div>{img_html}</div>
+    <div>{img_html}{crops_html}</div>
     <div>
       <h4 style="margin-top:0;">Extracted Content</h4>
       <pre class="code-block">{esc(p.clean_markdown or p.raw_text)}</pre>

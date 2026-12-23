@@ -231,12 +231,14 @@ def create_mcp_server(
     def get_quick_document_image(
         document_id: str,
         page_number: int = 1,
+        asset_index: int | None = None,
         output_format: Literal["png", "webp"] = "webp",
     ) -> list[TextContent | ImageContent]:
-        """Fetch an uploaded image, notebook plot, or rendered page from a Quick Upload document."""
+        """Fetch a page image or extracted figure (`asset_index`) from Quick Upload."""
         meta, image_bytes, mime_type = handler.get_quick_document_image(
             document_id=document_id,
             page_number=page_number,
+            asset_index=asset_index,
             output_format=output_format,
         )
         _log_tool_tokens("get_quick_document_image", meta)

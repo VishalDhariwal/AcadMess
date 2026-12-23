@@ -542,6 +542,15 @@ class AcademicToolHandler:
                             "label": p.label,
                             "clean_markdown": p.clean_markdown or p.raw_text,
                             "has_image": p.rendered_image_key is not None,
+                            "assets": [
+                                {
+                                    "asset_index": a.get("asset_index"),
+                                    "asset_type": a.get("asset_type"),
+                                    "title": a.get("title"),
+                                }
+                                for a in (getattr(p, "metadata_json", None) or {}).get("assets", [])
+                                if isinstance(a, dict)
+                            ],
                         }
                         for p in matched[:12]
                     ],
@@ -566,6 +575,15 @@ class AcademicToolHandler:
                         "label": p.label,
                         "clean_markdown": content,
                         "has_image": p.rendered_image_key is not None,
+                        "assets": [
+                            {
+                                "asset_index": a.get("asset_index"),
+                                "asset_type": a.get("asset_type"),
+                                "title": a.get("title"),
+                            }
+                            for a in (getattr(p, "metadata_json", None) or {}).get("assets", [])
+                            if isinstance(a, dict)
+                        ],
                     }
                 )
                 used_chars += len(content)
@@ -584,10 +602,11 @@ class AcademicToolHandler:
         *,
         document_id: str,
         page_number: int = 1,
+        asset_index: int | None = None,
         output_format: Literal["png", "webp"] = "webp",
         scope: AccessScope | None = None,
     ) -> tuple[dict[str, Any], bytes, str]:
-        """Return a rendered page, notebook plot, or standalone image from a Quick Upload."""
+        """Return a rendered page, extracted figure crop, or standalone image from Quick Upload."""
         active_scope = self._active_scope(scope)
         doc_uuid = uuid.UUID(document_id)
         with self.session_provider() as session:
@@ -610,16 +629,40 @@ class AcademicToolHandler:
                     QuickPage.page_number == page_number,
                 )
             )
-            if page is None or not page.rendered_image_key:
+            if page is None:
+                raise ValueError(
+                    f"Quick document {document_id} page {page_number} not found."
+                )
+
+            if asset_index is not None:
+                assets = (page.metadata_json or {}).get("assets", [])
+                match = next(
+                    (
+                        a
+                        for a in assets
+                        if isinstance(a, dict) and a.get("asset_index") == asset_index
+                    ),
+                    None,
+                )
+                if not match or not match.get("image_key"):
+                    raise ValueError(
+                        f"Quick document {document_id} page {page_number} "
+                        f"asset {asset_index} not found."
+                    )
+                storage_key = str(match["image_key"])
+            elif page.rendered_image_key:
+                storage_key = page.rendered_image_key
+            else:
                 raise ValueError(
                     f"Quick document {document_id} page {page_number} has no stored image."
                 )
-            storage_key = page.rendered_image_key
+
             meta = {
                 "kind": "quick_document_image",
                 "document_id": str(doc.id),
                 "title": doc.title,
                 "page_number": page.page_number,
+                "asset_index": asset_index,
                 "label": page.label,
             }
 

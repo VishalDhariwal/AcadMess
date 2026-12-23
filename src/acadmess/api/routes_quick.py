@@ -167,9 +167,13 @@ def delete_quick_document_api(doc_id: uuid.UUID, ctx: PortalApiDep) -> Response:
     storage = ctx.container.get_storage()
     with ctx.container.session_provider() as session:
         doc = _get_scoped_quick_doc(ctx, session, doc_id, write=True)
-        keys_to_delete = [doc.source_storage_key] + [
-            p.rendered_image_key for p in doc.pages if p.rendered_image_key
-        ]
+        keys_to_delete = [doc.source_storage_key]
+        for p in doc.pages:
+            if p.rendered_image_key:
+                keys_to_delete.append(p.rendered_image_key)
+            for asset in (p.metadata_json or {}).get("assets", []):
+                if isinstance(asset, dict) and asset.get("image_key"):
+                    keys_to_delete.append(str(asset["image_key"]))
         session.delete(doc)
         session.flush()
     for key in keys_to_delete:
@@ -202,5 +206,39 @@ def get_quick_page_image_api(
         return Response(
             content=raw_bytes,
             media_type=_media_type_for_key(page.rendered_image_key),
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+
+@router.get("/{doc_id}/pages/{page_number}/assets/{asset_index}/image")
+def get_quick_page_asset_image_api(
+    doc_id: uuid.UUID, page_number: int, asset_index: int, ctx: PortalApiDep
+) -> Response:
+    storage = ctx.container.get_storage()
+    with ctx.container.session_provider() as session:
+        doc = _get_scoped_quick_doc(ctx, session, doc_id, write=False)
+        page = session.scalar(
+            select(QuickPage).where(
+                QuickPage.quick_document_id == doc.id,
+                QuickPage.page_number == page_number,
+            )
+        )
+        if page is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")
+        assets = (page.metadata_json or {}).get("assets", [])
+        match = next(
+            (a for a in assets if isinstance(a, dict) and a.get("asset_index") == asset_index),
+            None,
+        )
+        if not match or not match.get("image_key"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Extracted figure image not found.",
+            )
+        key = str(match["image_key"])
+        raw_bytes = storage.read_bytes(key)
+        return Response(
+            content=raw_bytes,
+            media_type=_media_type_for_key(key),
             headers={"Cache-Control": "private, max-age=3600"},
         )

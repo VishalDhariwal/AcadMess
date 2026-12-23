@@ -19,6 +19,7 @@ from acadmess.ingestion.vision_enricher import VisionEnricher
 from acadmess.providers.vision import build_vision_provider
 from acadmess.storage.base import (
     StorageBackend,
+    quick_asset_image_key,
     quick_document_source_key,
     quick_page_image_key,
 )
@@ -128,11 +129,32 @@ class QuickIngestionService:
                 for tbl in ext_page.tables:
                     if tbl.markdown_table:
                         md_parts.append(strip_nul_bytes(tbl.markdown_table) or "")
+                saved_assets: list[dict[str, object]] = []
                 for asset in ext_page.assets:
+                    a_key = quick_asset_image_key(
+                        str(qdoc.id),
+                        ext_page.page_number,
+                        asset.asset_index,
+                        asset.image_ext,
+                        workspace_id=ws_key,
+                    )
+                    self.storage.save_bytes(a_key, asset.image_bytes)
+                    saved_assets.append(
+                        {
+                            "asset_index": asset.asset_index,
+                            "asset_type": asset.asset_type,
+                            "title": strip_nul_bytes(asset.title),
+                            "image_key": a_key,
+                        }
+                    )
                     if asset.description and asset.description not in md_parts[0]:
                         md_parts.append(f"*[Visual: {strip_nul_bytes(asset.description)}]*")
                     if asset.extracted_latex:
                         md_parts.append(f"$$\n{strip_nul_bytes(asset.extracted_latex)}\n$$")
+
+                page_meta = dict(ext_page.metadata_json or {})
+                if saved_assets:
+                    page_meta["assets"] = saved_assets
 
                 session.add(
                     QuickPage(
@@ -142,10 +164,10 @@ class QuickIngestionService:
                         raw_text=strip_nul_bytes(ext_page.raw_text) or "",
                         clean_markdown="\n\n".join(p for p in md_parts if p).strip(),
                         rendered_image_key=rendered_key,
-                        has_visuals=ext_page.has_visuals,
+                        has_visuals=ext_page.has_visuals or bool(saved_assets),
                         has_tables=ext_page.has_tables,
                         has_equations=ext_page.has_equations,
-                        metadata_json=ext_page.metadata_json,
+                        metadata_json=page_meta,
                     )
                 )
 
