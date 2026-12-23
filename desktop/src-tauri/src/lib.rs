@@ -78,9 +78,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_dir = env::app_data_dir().map_err(std::io::Error::other)?;
-            env::sync_bundled_resources(app.handle(), &data_dir)
-                .map_err(std::io::Error::other)?;
-            env::ensure_env_local(&data_dir).map_err(std::io::Error::other)?;
+            if let Err(err) = env::sync_bundled_resources(app.handle(), &data_dir)
+                .and_then(|_| env::ensure_env_local(&data_dir).map(|_| ()))
+            {
+                let _ = std::fs::create_dir_all(data_dir.join("logs"));
+                let _ = std::fs::write(data_dir.join("logs/startup_error.log"), &err);
+                return Err(Box::new(std::io::Error::other(err)));
+            }
 
             let main_handle = app.handle().clone();
             let main_handle_nw = app.handle().clone();

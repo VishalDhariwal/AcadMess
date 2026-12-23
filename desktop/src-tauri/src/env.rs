@@ -87,12 +87,17 @@ pub fn sync_bundled_resources(app: &AppHandle, data_dir: &Path) -> Result<(), St
         };
         if resolved_src.exists() {
             let dst = data_dir.join(rel);
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create dir for {rel}: {e}"))?;
+            let same_path = resolved_src == dst
+                || (fs::canonicalize(&resolved_src).ok().is_some()
+                    && fs::canonicalize(&resolved_src).ok() == fs::canonicalize(&dst).ok());
+            if !same_path {
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Failed to create dir for {rel}: {e}"))?;
+                }
+                fs::copy(&resolved_src, &dst)
+                    .map_err(|e| format!("Failed to copy {rel} to app data dir: {e}"))?;
             }
-            fs::copy(&resolved_src, &dst)
-                .map_err(|e| format!("Failed to copy {rel} to app data dir: {e}"))?;
         }
     }
     Ok(())
