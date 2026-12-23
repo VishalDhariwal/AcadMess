@@ -703,4 +703,80 @@ body.lp-cap-selector-enabled .lp-cap-selector { display: grid; }
   .lp-audience-card:hover { transform: none !important; translate: none !important; }
   .lp-motion-ready [data-reveal] { opacity: 1 !important; translate: none !important; }
 }
+.lp-download-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 28px;
+}
+.lp-download-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: clamp(22px, 3vw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.04);
+  transition: transform 240ms var(--motion-ease), border-color 240ms ease, box-shadow 240ms ease;
+}
+.lp-download-card.is-recommended {
+  border-color: #a5b4fc;
+  background: linear-gradient(155deg, #ffffff 0%, #f5f3ff 100%);
+  box-shadow: 0 16px 36px rgba(79, 70, 229, 0.10);
+}
+.lp-download-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lp-download-card-top h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  letter-spacing: -0.025em;
+}
+.lp-download-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #eef2ff;
+  color: #4338ca;
+}
+.lp-download-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.lp-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.lp-download-tip {
+  margin: 2px 0 0;
+  font-size: 0.8rem !important;
+  color: var(--muted) !important;
+  line-height: 1.45;
+}
+.lp-download-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .lp-download-grid { grid-template-columns: 1fr; }
+}
 """

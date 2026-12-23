@@ -26,7 +26,7 @@ services:
     build:
       context: ./docker/libreoffice
     container_name: acadmess-local-libreoffice
-    profiles: []
+    profiles: [render]
     restart: unless-stopped
     user: "${ACADMESS_UID:-10001}:${ACADMESS_GID:-10001}"
     environment:
@@ -55,8 +55,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      libreoffice:
-        condition: service_started
     env_file:
       - .env.local
     environment:
@@ -71,7 +69,8 @@ services:
       ACADMESS_STORAGE_BACKEND: local
       ACADMESS_INGESTION_MODE: external
       ACADMESS_INGESTION_WORKERS: ${ACADMESS_INGESTION_WORKERS:-1}
-      ACADMESS_LIBREOFFICE_MODE: local
+      ACADMESS_LIBREOFFICE_MODE: ${ACADMESS_LIBREOFFICE_MODE:-docker}
+      ACADMESS_RERANKER_ENABLED: ${ACADMESS_RERANKER_ENABLED:-false}
       ACADMESS_EMBEDDING_DEVICE: auto
       ACADMESS_SESSION_SECRET: ${ACADMESS_SESSION_SECRET}
       ACADMESS_PUBLIC_BASE_URL: ${ACADMESS_PUBLIC_BASE_URL:-http://localhost:8000}
@@ -98,6 +97,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+      start_period: 40s
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -106,7 +106,7 @@ services:
     networks: [backend, egress, mcp_edge]
 
   acadmess-worker:
-    image: ${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}
+    image: ${ACADMESS_WORKER_IMAGE:-${ACADMESS_IMAGE:-vi5ha1/acadmess:latest}}
     build:
       context: .
     container_name: acadmess-local-worker
@@ -127,7 +127,8 @@ services:
       ACADMESS_STORAGE_BACKEND: local
       ACADMESS_INGESTION_MODE: external
       ACADMESS_INGESTION_WORKERS: ${ACADMESS_INGESTION_WORKERS:-1}
-      ACADMESS_LIBREOFFICE_MODE: local
+      ACADMESS_LIBREOFFICE_MODE: ${ACADMESS_LIBREOFFICE_MODE:-docker}
+      ACADMESS_RERANKER_ENABLED: ${ACADMESS_RERANKER_ENABLED:-false}
       ACADMESS_SESSION_SECRET: ${ACADMESS_SESSION_SECRET}
       ACADMESS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acadmess}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-acadmess}
       ACADMESS_STORAGE_ROOT: /app/data/storage

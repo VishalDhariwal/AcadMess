@@ -12,6 +12,7 @@ from acadmess.api.ui.icons import (
     icon_database,
     icon_link,
     icon_search,
+    icon_settings,
     icon_sparkles,
     icon_upload,
 )
@@ -66,6 +67,9 @@ def render_topbar(
           placeholder="Search library..." aria-label="Search library" />
         <span class="kbd-hint">&#8984;K</span>
       </div>
+      <a class="icon-btn" href="/ui/settings" title="Settings" aria-label="Settings">
+        {icon_settings(17)}
+      </a>
     </div>
   </div>
 </header>"""
@@ -270,11 +274,11 @@ def render_app_shell(
     <main class="content-wrap">
       <div id="bg-jobs-banner" class="bg-jobs-banner" hidden aria-live="polite">
         <div class="bg-jobs-top">
-          <span id="bg-jobs-title">Processing documents in background...</span>
+          <span id="bg-jobs-title">Preparing your file...</span>
           <button type="button" class="btn btn-outline btn-sm" id="bg-jobs-refresh" style="display:none;" onclick="location.reload()">Refresh</button>
         </div>
         <div id="bg-jobs-meta" class="bg-jobs-meta"></div>
-        <div class="bg-jobs-track"><div id="bg-jobs-fill" class="bg-jobs-fill" style="width:12%;"></div></div>
+        <div class="bg-jobs-track"><div id="bg-jobs-fill" class="bg-jobs-fill" style="width:14%;"></div></div>
       </div>
       {body_html}
     </main>
@@ -427,6 +431,18 @@ if (globalSearch) {{
 
 let _bgJobsTimer = null;
 let _bgHadActiveJobs = false;
+function friendlyJobStage(stage, status) {{
+  const s = String(stage || '').toLowerCase();
+  const st = String(status || '').toLowerCase();
+  if (st === 'done' || st === 'completed' || st === 'succeeded') return 'Ready';
+  if (st === 'failed') return 'Could not finish';
+  if (st === 'queued' || s.includes('queue')) return 'Waiting to start';
+  if (s.includes('render') || s.includes('parse') || s.includes('extract') || s.includes('ocr')) return 'Reading pages';
+  if (s.includes('chunk') || s.includes('embed') || s.includes('index') || s.includes('vector')) return 'Preparing for search';
+  if (s.includes('save') || s.includes('persist') || s.includes('final')) return 'Almost done';
+  return 'Working on it';
+}}
+
 async function refreshBackgroundJobsBanner() {{
   const banner = document.getElementById('bg-jobs-banner');
   const titleEl = document.getElementById('bg-jobs-title');
@@ -446,12 +462,12 @@ async function refreshBackgroundJobsBanner() {{
       banner.hidden = false;
       banner.classList.remove('is-done');
       if (refreshBtn) refreshBtn.style.display = 'none';
-      const totalPct = active.reduce((sum, j) => sum + Math.max(10, Number(j.progress_pct || 0)), 0);
-      const avgPct = Math.min(96, Math.round(totalPct / active.length));
-      if (titleEl) titleEl.textContent = 'Processing ' + active.length + ' document(s) in background...';
+      const totalPct = active.reduce((sum, j) => sum + Math.max(12, Number(j.progress_pct || 0)), 0);
+      const avgPct = Math.min(95, Math.round(totalPct / active.length));
+      if (titleEl) titleEl.textContent = active.length === 1 ? 'Preparing your file...' : 'Preparing ' + active.length + ' files...';
       if (metaEl) {{
         const displayJobs = active.slice().sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1));
-        metaEl.textContent = displayJobs.slice(0, 2).map((j) => (j.title || 'Document') + ' — ' + (j.stage || j.status) + ' (about ' + (j.progress_pct || 0) + '%)').join(' · ');
+        metaEl.textContent = displayJobs.slice(0, 2).map((j) => (j.title || 'File') + ' · ' + friendlyJobStage(j.stage, j.status)).join('  •  ');
       }}
       if (fillEl) fillEl.style.width = avgPct + '%';
       if (!_bgJobsTimer) {{
@@ -466,8 +482,8 @@ async function refreshBackgroundJobsBanner() {{
         _bgHadActiveJobs = false;
         banner.hidden = false;
         banner.classList.add('is-done');
-        if (titleEl) titleEl.textContent = 'Background processing finished.';
-        if (metaEl) metaEl.textContent = 'Refresh to see updated page counts and parsed status.';
+        if (titleEl) titleEl.textContent = 'Ready!';
+        if (metaEl) metaEl.textContent = 'Your files have finished processing.';
         if (fillEl) fillEl.style.width = '100%';
         if (refreshBtn) refreshBtn.style.display = 'inline-flex';
       }} else {{
@@ -743,7 +759,7 @@ async function pollIngestionJob(jobId, statusEl, onDone, onFail) {{
     }}
     const j = await r.json();
     statusEl.classList.remove('err');
-    statusEl.textContent = j.status + ' (' + j.stage + ')...';
+    statusEl.textContent = friendlyJobStage(j.stage, j.status) + '...';
     if (j.status === 'completed') {{ onDone(j); return; }}
     if (j.status === 'failed') {{
       statusEl.classList.add('err');
@@ -875,7 +891,7 @@ if (modalUploadForm) {{
       return;
     }}
     if (pollTasks.length) {{
-      st.textContent = 'Processing ' + pollTasks.length + ' queued document(s) in background...';
+      st.textContent = pollTasks.length === 1 ? 'Preparing your file...' : 'Preparing ' + pollTasks.length + ' files...';
       const results = await Promise.all(pollTasks);
       if (typeof loadRecentJobs === 'function') loadRecentJobs();
       if (files.length === 1 && results[0] && results[0].document_id) {{

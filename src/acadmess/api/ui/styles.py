@@ -1085,18 +1085,17 @@ pre.code-block {
 
 /* Background Jobs Banner */
 .bg-jobs-banner {
-  margin-bottom: 20px;
-  padding: 16px 20px;
-  border: 1px solid #e0dcff;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, #ffffff 0%, #f6f4ff 100%);
-  box-shadow: 0 8px 24px rgba(124, 58, 237, 0.08);
+  margin-bottom: 18px;
+  padding: 13px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
   color: var(--ink);
 }
 .bg-jobs-banner.is-done {
   border-color: #a7f3d0;
-  background: linear-gradient(135deg, #ffffff 0%, #ecfdf5 100%);
-  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.08);
+  background: #f0fdf4;
   color: #065f46;
 }
 .bg-jobs-top {
@@ -1104,29 +1103,51 @@ pre.code-block {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 0.88rem;
+  font-weight: 650;
 }
 .bg-jobs-meta {
-  margin-top: 4px;
+  margin-top: 3px;
   font-size: 0.8rem;
   color: var(--muted);
 }
 .bg-jobs-banner.is-done .bg-jobs-meta { color: #047857; }
 .bg-jobs-track {
-  height: 8px;
-  margin-top: 10px;
+  height: 6px;
+  margin-top: 9px;
   border-radius: 999px;
-  background: rgba(124, 58, 237, 0.12);
+  background: #eef2ff;
   overflow: hidden;
 }
 .bg-jobs-fill {
+  position: relative;
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), var(--violet));
-  transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+.bg-jobs-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+  animation: progressShimmer 1.4s ease-in-out infinite;
 }
 .bg-jobs-banner.is-done .bg-jobs-fill { background: #10b981; }
+.bg-jobs-banner.is-done .bg-jobs-fill::after { animation: none; }
+.bg-jobs-fill.is-indeterminate {
+  width: 45% !important;
+  animation: progressSlide 1.35s ease-in-out infinite;
+}
+@keyframes progressShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes progressSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(240%); }
+}
 
 @media (max-width: 860px) {
   .app-topbar-inner { padding: 0 16px; gap: 10px; }

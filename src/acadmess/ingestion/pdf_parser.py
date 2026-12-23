@@ -1,21 +1,18 @@
 """PDF extractor combining PyMuPDF page rendering/inspection with Docling layout parsing."""
 
+from __future__ import annotations
+
+import importlib.util
 import io
 import logging
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import fitz
-from docling_core.types.doc import (
-    CoordOrigin,
-    DocItemLabel,
-    DoclingDocument,
-    PictureItem,
-    SectionHeaderItem,
-    TableItem,
-    TextItem,
-)
+
+if TYPE_CHECKING:
+    from docling_core.types.doc import DoclingDocument
 
 from acadmess.ingestion.formatting import (
     build_table_summary,
@@ -34,10 +31,17 @@ logger = logging.getLogger(__name__)
 PDF_MIME_TYPE = "application/pdf"
 
 
+def is_docling_available() -> bool:
+    """Return True when the optional Docling deep-extraction package is installed."""
+    return importlib.util.find_spec("docling") is not None
+
+
 def _bbox_to_top_left_dict(bbox: Any, page_height: float) -> dict[str, float] | None:
     """Convert a Docling BoundingBox to normalized top-left PDF points."""
     if bbox is None:
         return None
+    from docling_core.types.doc import CoordOrigin
+
     if getattr(bbox, "coord_origin", None) == CoordOrigin.BOTTOMLEFT:
         top_left = bbox.to_top_left_origin(page_height=page_height)
     else:
@@ -223,6 +227,14 @@ class PdfParser:
         per_page_equations: dict[int, bool] = {p: False for p in range(1, page_count + 1)}
 
         if docling_doc is not None:
+            from docling_core.types.doc import (
+                DocItemLabel,
+                PictureItem,
+                SectionHeaderItem,
+                TableItem,
+                TextItem,
+            )
+
             for item, _level in docling_doc.iterate_items():
                 prov_list = getattr(item, "prov", None) or []
                 if not prov_list:

@@ -8,6 +8,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+dist-site/
 build/
 
 # Environment & secrets
@@ -23,6 +24,11 @@ backups/
 # macOS
 .DS_Store
 
+# Tauri Desktop build artifacts
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
 # Python / uv
 .venv/
 __pycache__/
@@ -31,6 +37,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+dist-site/
 build/
 
 # Environment & secrets
@@ -41,3 +48,8 @@ data/
 
 # macOS
 .DS_Store
+
+# Tauri Desktop build artifacts
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

@@ -26,24 +26,32 @@ from acadmess.api.ui.landing_styles import LANDING_STYLES
 router = APIRouter(tags=["landing"])
 
 GITHUB_REPO = "https://github.com/VishalDhariwal/AcadMess"
+GITHUB_RELEASES = f"{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_API = "https://api.github.com/repos/VishalDhariwal/AcadMess/releases/latest"
 GITHUB_ISSUES = f"{GITHUB_REPO}/issues"
 GITHUB_NEW_ISSUE = f"{GITHUB_ISSUES}/new"
 GITHUB_CONTRIBUTING = f"{GITHUB_REPO}/blob/main/CONTRIBUTING.md"
+DOCKER_DESKTOP_URL = "https://www.docker.com/products/docker-desktop/"
 
 
-def _render_navbar(_is_authenticated: bool = False) -> str:
+def _render_navbar(_is_authenticated: bool = False, *, public_site: bool = False) -> str:
+    nav_items = [
+        ("product", "Product"),
+        ("how-it-works", "How it works"),
+        ("for-learners", "Library"),
+        ("about", "About"),
+        ("contribute", "Contribute"),
+        ("contact", "Contact"),
+    ]
+    if public_site:
+        nav_items.insert(1, ("download", "Download"))
     links = "".join(
         f'<li><a href="#{anchor}">{label}</a></li>'
-        for anchor, label in (
-            ("product", "Product"),
-            ("how-it-works", "How it works"),
-            ("for-learners", "Library"),
-            ("about", "About"),
-            ("contribute", "Contribute"),
-            ("contact", "Contact"),
-        )
+        for anchor, label in nav_items
     )
-    actions = f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
+    cta_href = "#download" if public_site else "/app"
+    cta_label = "Download" if public_site else "Get Started"
+    actions = f'<a class="lp-button" href="{cta_href}">{cta_label}{icon_arrow_right()}</a>'
     return f"""
 <header class="lp-header" id="lp-header">
   <nav class="lp-nav lp-wrap" aria-label="Main navigation">
@@ -60,8 +68,12 @@ def _render_navbar(_is_authenticated: bool = False) -> str:
 </header>"""
 
 
-def _render_hero(_is_authenticated: bool = False) -> str:
-    primary = f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
+def _render_hero(_is_authenticated: bool = False, *, public_site: bool = False) -> str:
+    primary = (
+        f'<a class="lp-button" href="#download" id="hero-download-btn">Download App{icon_arrow_right()}</a>'
+        if public_site
+        else f'<a class="lp-button" href="/app">Get Started{icon_arrow_right()}</a>'
+    )
     compatibility = "".join(
         f'<span class="lp-compat-item">{icon_check_circle(14)}{label}</span>'
         for label in ("Works with ChatGPT", "Works with Claude", "MCP Compatible")
@@ -449,17 +461,78 @@ def _render_contribute_and_contact() -> str:
   </section>"""
 
 
-def _render_final_cta(_is_authenticated: bool = False) -> str:
+def _render_download_section() -> str:
+    return f"""
+  <section class="lp-section lp-band" id="download" aria-labelledby="download-title">
+    <div class="lp-wrap">
+      <div class="lp-section-head" data-reveal>
+        <span class="lp-kicker">Desktop App &middot; Free &amp; Open Source</span>
+        <h2 id="download-title">Download AcadMess.</h2>
+        <p>Runs privately on your computer. Lightweight setup with optional extras in Settings.</p>
+      </div>
+      <div class="lp-download-grid">
+        <article class="lp-download-card" id="dl-card-mac" data-reveal="from-left">
+          <div class="lp-download-card-top">
+            <h3>macOS</h3>
+            <span class="lp-download-pill" id="dl-badge-mac">macOS 12+</span>
+          </div>
+          <p>Desktop app for Apple Silicon and Intel Macs.</p>
+          <div class="lp-download-actions">
+            <a class="lp-button" id="dl-btn-mac-arm" href="{GITHUB_REPO}/releases" target="_blank" rel="noopener noreferrer">Download for Mac{icon_arrow_right()}</a>
+            <a class="lp-button lp-button-quiet" id="dl-btn-mac-intel" href="{GITHUB_REPO}/releases" target="_blank" rel="noopener noreferrer">Intel Mac (.dmg)</a>
+          </div>
+          <p class="lp-download-tip">
+            <strong>First launch:</strong> Open once, then allow in <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>.
+          </p>
+        </article>
+        <article class="lp-download-card" id="dl-card-win" data-reveal="from-right">
+          <div class="lp-download-card-top">
+            <h3>Windows</h3>
+            <span class="lp-download-pill" id="dl-badge-win">Windows 10 / 11</span>
+          </div>
+          <p>Desktop installer for Windows PCs.</p>
+          <div class="lp-download-actions">
+            <a class="lp-button" id="dl-btn-win" href="{GITHUB_REPO}/releases" target="_blank" rel="noopener noreferrer">Download for Windows{icon_arrow_right()}</a>
+          </div>
+          <p class="lp-download-tip">
+            <strong>First launch:</strong> Click <strong>More info &rarr; Run anyway</strong> if Windows SmartScreen appears.
+          </p>
+        </article>
+      </div>
+      <div class="lp-download-meta" data-reveal>
+        <span>Requires <a href="{DOCKER_DESKTOP_URL}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">Docker Desktop</a> &middot; 4 GB+ RAM</span>
+        <span id="dl-release-meta"><a id="dl-btn-cli" href="{GITHUB_RELEASES}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">CLI Bundle (.zip)</a> &middot; <a href="{GITHUB_REPO}/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">All Releases</a></span>
+      </div>
+    </div>
+  </section>"""
+
+
+def _render_final_cta(_is_authenticated: bool = False, *, public_site: bool = False) -> str:
+    cta_href = "#download" if public_site else "/app"
+    cta_label = "Download AcadMess" if public_site else "Get Started"
     return f"""
   <section class="lp-final-cta lp-band" aria-labelledby="final-cta-title">
     <div class="lp-wrap"><div class="lp-cta-box" data-reveal><div class="lp-cta-copy">
       <h2 id="final-cta-title">Give your academic knowledge a home.</h2>
       <p>Organize your materials and bring the context to the AI tools you use.</p>
-    </div><a class="lp-button" href="/app">Get Started {icon_arrow_right()}</a></div></div>
+    </div><a class="lp-button" href="{cta_href}">{cta_label} {icon_arrow_right()}</a></div></div>
   </section>"""
 
 
-def _render_footer() -> str:
+def _render_footer(*, public_site: bool = False) -> str:
+    workspace_links = (
+        (
+            ("Download for macOS", "#download"),
+            ("Download for Windows", "#download"),
+            ("All Releases", GITHUB_RELEASES),
+        )
+        if public_site
+        else (
+            ("Get Started", "/app"),
+            ("Quick Upload", "/ui/quick"),
+            ("Connect AI", "/ui/connect"),
+        )
+    )
     groups = (
         (
             "Product",
@@ -478,12 +551,8 @@ def _render_footer() -> str:
             ),
         ),
         (
-            "Workspace",
-            (
-                ("Get Started", "/app"),
-                ("Quick Upload", "/ui/quick"),
-                ("Connect AI", "/ui/connect"),
-            ),
+            "Get AcadMess" if public_site else "Workspace",
+            workspace_links,
         ),
         (
             "Open Source",
@@ -740,11 +809,54 @@ _LANDING_SCRIPT = r"""
   }));
   window.addEventListener('scroll', updateActiveNav, { passive: true });
   updateActiveNav();
+
+  const dlMacCard = document.getElementById('dl-card-mac');
+  const dlWinCard = document.getElementById('dl-card-win');
+  if (dlMacCard && dlWinCard) {
+    const plat = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
+    const isWin = plat.includes('win');
+    const isMac = plat.includes('mac') || plat.includes('darwin');
+    if (isMac) {
+      dlMacCard.classList.add('is-recommended');
+      const b = document.getElementById('dl-badge-mac');
+      if (b) b.textContent = 'Recommended for your Mac';
+    } else if (isWin) {
+      dlWinCard.classList.add('is-recommended');
+      const b = document.getElementById('dl-badge-win');
+      if (b) b.textContent = 'Recommended for Windows';
+    }
+    fetch('""" + GITHUB_RELEASES_API + """')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        if (!rel || !Array.isArray(rel.assets)) return;
+        const pick = (fn) => rel.assets.find((a) => a && typeof a.name === 'string' && fn(a.name.toLowerCase()));
+        const macArm = pick((n) => n.endsWith('.dmg') && (n.includes('aarch64') || n.includes('arm64')));
+        const macIntel = pick((n) => n.endsWith('.dmg') && (n.includes('x64') || n.includes('x86_64')));
+        const macAny = macArm || pick((n) => n.endsWith('.dmg'));
+        const winExe = pick((n) => n.endsWith('.exe'));
+        const cliZip = pick((n) => n.endsWith('.zip'));
+        const setHref = (id, asset) => {
+          const el = document.getElementById(id);
+          if (el && asset && asset.browser_download_url) el.href = asset.browser_download_url;
+        };
+        setHref('dl-btn-mac-arm', macAny);
+        setHref('dl-btn-mac-intel', macIntel || macAny);
+        setHref('dl-btn-win', winExe);
+        setHref('dl-btn-cli', cliZip);
+        const meta = document.getElementById('dl-release-meta');
+        if (meta && rel.tag_name && (macAny || winExe)) {
+          const cliLink = cliZip && cliZip.browser_download_url ? cliZip.browser_download_url : '""" + GITHUB_RELEASES + """';
+          meta.innerHTML = 'Version <strong>' + String(rel.tag_name).replace(/[<>&]/g, '') + '</strong> &middot; <a href="' + cliLink + '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">CLI Bundle (.zip)</a> &middot; <a href="' + (rel.html_url || '""" + GITHUB_RELEASES + """') + '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">Release notes</a>';
+        }
+      })
+      .catch(() => {});
+  }
 })();
 """
 
 
-def _render_landing_page(is_authenticated: bool) -> str:
+def _render_landing_page(is_authenticated: bool, *, public_site: bool = False) -> str:
+    download_html = _render_download_section() if public_site else ""
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
         '<meta name="viewport" content="width=device-width, initial-scale=1" />'
@@ -753,18 +865,24 @@ def _render_landing_page(is_authenticated: bool) -> str:
         f'<link rel="icon" type="image/png" href="{brand_logo_data_uri()}" />'
         "<title>Acadmess — Your study materials. Every AI. One knowledge base.</title>"
         f"<style>{LANDING_STYLES}</style></head><body>"
-        + _render_navbar(is_authenticated)
-        + _render_hero(is_authenticated)
+        + _render_navbar(is_authenticated, public_site=public_site)
+        + _render_hero(is_authenticated, public_site=public_site)
         + _render_problem()
         + _render_how_it_works()
         + _render_capabilities()
         + _render_for_whom()
         + _render_about()
         + _render_contribute_and_contact()
-        + _render_final_cta(is_authenticated)
-        + _render_footer()
+        + download_html
+        + _render_final_cta(is_authenticated, public_site=public_site)
+        + _render_footer(public_site=public_site)
         + f"<script>{_LANDING_SCRIPT}</script></body></html>"
     )
+
+
+def render_public_landing_html() -> str:
+    """Render the standalone public landing page with desktop download links for Azure hosting."""
+    return _render_landing_page(False, public_site=True)
 
 
 @router.get("/", response_class=HTMLResponse)

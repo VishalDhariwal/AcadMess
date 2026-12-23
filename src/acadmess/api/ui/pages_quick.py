@@ -174,11 +174,17 @@ def quick_upload_page(
       <button type="button" class="btn btn-outline btn-quiet-danger" id="quick-cancel-btn" style="display:none;" onclick="cancelQuickUpload()">Cancel Upload</button>
       <span id="quick-upload-status" class="status-msg" role="status" aria-live="polite"></span>
     </div>
+    <div id="quick-progress-wrap" class="bg-jobs-banner" hidden style="margin-top:14px;margin-bottom:0;">
+      <div class="bg-jobs-top">
+        <span id="quick-progress-title">Reading your file...</span>
+      </div>
+      <div class="bg-jobs-track"><div id="quick-progress-fill" class="bg-jobs-fill is-indeterminate"></div></div>
+    </div>
   </form>
 </div>
 
 <div class="section-hdr">
-  <h2 class="section-title">Quick Documents ({total_docs})</h2>
+  <h2 class="section-title" id="quick-docs-heading" data-total="{total_docs}">Quick Documents ({total_docs})</h2>
 </div>
 <div class="card card-pad" style="padding:0;overflow:hidden;">
   <div style="overflow-x:auto;">
@@ -188,7 +194,7 @@ def quick_upload_page(
           <th>Name</th><th>Type</th><th>Pages</th><th>Status</th><th>Uploaded</th><th style="text-align:right;"></th>
         </tr>
       </thead>
-      <tbody>{tbody}</tbody>
+      <tbody id="quick-docs-tbody">{tbody}</tbody>
     </table>
   </div>
   {pagination_html}
@@ -228,6 +234,52 @@ if (quickDrop && quickFile) {
   });
 }
 
+function escapeHtmlQuick(str) {
+  return String(str || '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+function buildQuickDocRowHtml(doc) {
+  const safeId = escapeHtmlQuick(doc.id);
+  const safeTitle = escapeHtmlQuick(doc.title || 'Document');
+  const safeFile = escapeHtmlQuick(doc.source_filename || '');
+  const ext = String(doc.file_ext || '').replace(/^\\./, '').toUpperCase() || 'FILE';
+  const isPub = Boolean(doc.is_published);
+  const statusPill = doc.ingestion_status === 'failed'
+    ? '<span class="badge draft">Failed</span>'
+    : (doc.ingestion_status === 'queued' || doc.ingestion_status === 'processing')
+      ? '<span class="badge type">Preparing</span>'
+      : isPub
+        ? '<span class="badge pub">Published</span>'
+        : '<span class="badge draft">Draft</span>';
+  const nextPub = isPub ? 'false' : 'true';
+  const pubLabel = isPub ? 'Unpublish' : 'Publish';
+  const dateLabel = doc.created_at
+    ? new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Just now';
+  return (
+    '<tr id="qdoc-row-' + safeId + '">' +
+      '<td><div style="min-width:0;">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<a href="/ui/quick/' + safeId + '" style="font-weight:650;" id="qdoc-title-' + safeId + '">' + safeTitle + '</a>' +
+          '<button type="button" class="text-action" style="font-size:0.76rem;" data-doc-id="' + safeId + '" data-doc-title="' + safeTitle + '" onclick="renameQuickDoc(this)">Rename</button>' +
+        '</div>' +
+        '<div style="font-size:0.76rem;color:var(--muted);">' + safeFile + '</div>' +
+      '</div></td>' +
+      '<td><span class="badge ver">' + escapeHtmlQuick(ext) + '</span></td>' +
+      '<td>' + Number(doc.total_pages || 0) + '</td>' +
+      '<td>' + statusPill + '</td>' +
+      '<td style="color:var(--muted);font-size:0.83rem;">' + escapeHtmlQuick(dateLabel) + '</td>' +
+      '<td style="text-align:right;"><div style="display:inline-flex;align-items:center;gap:6px;">' +
+        '<a class="btn btn-outline btn-sm" href="/ui/quick/' + safeId + '">View</a>' +
+        '<button type="button" class="btn btn-outline btn-sm" onclick="toggleQuickPublish(\\'' + safeId + '\\', ' + nextPub + ')">' + pubLabel + '</button>' +
+        '<button type="button" class="btn btn-outline btn-sm btn-quiet-danger" data-doc-id="' + safeId + '" data-doc-title="' + safeTitle + '" onclick="deleteQuickDoc(this)">Delete</button>' +
+      '</div></td>' +
+    '</tr>'
+  );
+}
+
 let _quickUploadCtrl = null;
 function cancelQuickUpload() {
   if (_quickUploadCtrl) {
@@ -237,6 +289,9 @@ function cancelQuickUpload() {
   const st = document.getElementById('quick-upload-status');
   const btn = document.getElementById('quick-submit-btn');
   const cancelBtn = document.getElementById('quick-cancel-btn');
+  const progWrap = document.getElementById('quick-progress-wrap');
+  document.getElementById('qdoc-temp-row')?.remove();
+  if (progWrap) progWrap.hidden = true;
   if (st) { st.classList.add('err'); st.textContent = 'Upload cancelled.'; }
   if (btn) btn.disabled = false;
   if (cancelBtn) cancelBtn.style.display = 'none';
@@ -247,18 +302,50 @@ document.getElementById('quick-upload-form')?.addEventListener('submit', async (
   const st = document.getElementById('quick-upload-status');
   const btn = document.getElementById('quick-submit-btn');
   const cancelBtn = document.getElementById('quick-cancel-btn');
+  const progWrap = document.getElementById('quick-progress-wrap');
+  const progTitle = document.getElementById('quick-progress-title');
+  const progFill = document.getElementById('quick-progress-fill');
+  const tbody = document.getElementById('quick-docs-tbody');
+  const headingEl = document.getElementById('quick-docs-heading');
   const f = quickFile?.files?.[0];
   if (!f) {
     if (st) { st.classList.add('err'); st.textContent = 'Select a file first.'; }
     return;
   }
+  const chosenTitle = (quickTitle?.value || '').trim() || f.name.replace(/\\.[^/.]+$/, '');
+  const chosenExt = (f.name.split('.').pop() || 'FILE').toUpperCase();
   _quickUploadCtrl = new AbortController();
   if (btn) btn.disabled = true;
   if (cancelBtn) cancelBtn.style.display = 'inline-flex';
-  if (st) { st.classList.remove('err'); st.textContent = 'Processing...'; }
+  if (st) { st.classList.remove('err'); st.textContent = ''; }
+  if (progWrap) {
+    progWrap.hidden = false;
+    progWrap.classList.remove('is-done');
+    if (progTitle) progTitle.textContent = 'Reading ' + chosenTitle + '...';
+    if (progFill) { progFill.classList.add('is-indeterminate'); progFill.style.width = '45%'; }
+  }
+
+  // Show an immediate row in the table while uploading/reading.
+  document.getElementById('qdoc-temp-row')?.remove();
+  if (tbody) {
+    const emptyRow = tbody.querySelector('td[colspan="6"]')?.closest('tr');
+    if (emptyRow) emptyRow.remove();
+    const tr = document.createElement('tr');
+    tr.id = 'qdoc-temp-row';
+    tr.innerHTML =
+      '<td><div style="font-weight:650;">' + escapeHtmlQuick(chosenTitle) + '</div>' +
+      '<div style="font-size:0.76rem;color:var(--muted);">' + escapeHtmlQuick(f.name) + '</div></td>' +
+      '<td><span class="badge ver">' + escapeHtmlQuick(chosenExt) + '</span></td>' +
+      '<td>&mdash;</td>' +
+      '<td><span class="badge type">Preparing</span></td>' +
+      '<td style="color:var(--muted);font-size:0.83rem;">Just now</td>' +
+      '<td style="text-align:right;color:var(--muted);font-size:0.8rem;">Working...</td>';
+    tbody.prepend(tr);
+  }
+
   const fd = new FormData();
   fd.set('file', f);
-  fd.set('title', (quickTitle?.value || '').trim() || f.name.replace(/\\.[^/.]+$/, ''));
+  fd.set('title', chosenTitle);
   fd.set('is_published', document.getElementById('quick-publish')?.checked ? 'true' : 'false');
   fd.set('parse_images', document.getElementById('quick-text-only')?.checked ? 'false' : 'true');
   fd.set('deep_extraction', document.getElementById('quick-deep')?.checked ? 'true' : 'false');
@@ -266,13 +353,46 @@ document.getElementById('quick-upload-form')?.addEventListener('submit', async (
   try {
     const res = await fetch('/api/quick/upload', { method: 'POST', body: fd, signal: _quickUploadCtrl.signal });
     if (res.ok) {
-      location.reload();
+      const created = await res.json();
+      const tempRow = document.getElementById('qdoc-temp-row');
+      if (tempRow) {
+        tempRow.outerHTML = buildQuickDocRowHtml(created);
+      } else if (tbody) {
+        tbody.insertAdjacentHTML('afterbegin', buildQuickDocRowHtml(created));
+      }
+      if (headingEl) {
+        const nextTotal = Number(headingEl.dataset.total || '0') + 1;
+        headingEl.dataset.total = String(nextTotal);
+        headingEl.textContent = 'Quick Documents (' + nextTotal + ')';
+      }
+      if (progWrap) {
+        progWrap.classList.add('is-done');
+        if (progTitle) progTitle.textContent = 'Ready! Added to Quick Documents.';
+        if (progFill) { progFill.classList.remove('is-indeterminate'); progFill.style.width = '100%'; }
+        window.setTimeout(() => { if (progWrap) progWrap.hidden = true; }, 2200);
+      }
+      e.target.reset();
+      const pubEl = document.getElementById('quick-publish');
+      const outEl = document.getElementById('quick-include-outputs');
+      if (pubEl) pubEl.checked = true;
+      if (outEl) outEl.checked = true;
+      if (quickLabel) quickLabel.textContent = 'Drop PDF, PPTX, DOCX, .ipynb, or Image here, or click to browse';
       return;
     }
-    if (st) { st.classList.add('err'); st.textContent = await res.text(); }
+    document.getElementById('qdoc-temp-row')?.remove();
+    if (progWrap) progWrap.hidden = true;
+    const rawErr = await res.text();
+    let msg = rawErr || 'Upload failed.';
+    try {
+      const parsed = JSON.parse(rawErr);
+      if (parsed && parsed.detail) msg = String(parsed.detail);
+    } catch (_) {}
+    if (st) { st.classList.add('err'); st.textContent = msg; }
   } catch (err) {
     if (err && err.name === 'AbortError') return;
-    if (st) { st.classList.add('err'); st.textContent = 'Upload failed.'; }
+    document.getElementById('qdoc-temp-row')?.remove();
+    if (progWrap) progWrap.hidden = true;
+    if (st) { st.classList.add('err'); st.textContent = 'Upload failed. Please try again.'; }
   } finally {
     _quickUploadCtrl = null;
     if (btn) btn.disabled = false;
@@ -327,7 +447,7 @@ async function deleteQuickDoc(button) {
         uni_readonly=snap.uni_readonly,
         extra_script=quick_js,
     )
-    return HTMLResponse(content=html_doc)
+    return HTMLResponse(content=html_doc, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/ui/quick/{doc_id}", response_class=HTMLResponse)
@@ -446,4 +566,4 @@ async function deleteQuickAndBack(button) {
         uni_readonly=snap.uni_readonly,
         extra_script=js,
     )
-    return HTMLResponse(content=html_doc)
+    return HTMLResponse(content=html_doc, headers={"Cache-Control": "no-store"})

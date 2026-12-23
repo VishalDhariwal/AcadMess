@@ -1132,6 +1132,45 @@ document.querySelectorAll('.connect-revoke').forEach((button) => button.addEvent
     )
 
 
-@router.get("/ui/settings", response_class=RedirectResponse)
-def portal_settings_page() -> RedirectResponse:
-    return RedirectResponse(url="/app", status_code=status.HTTP_302_FOUND)
+@router.get("/ui/settings", response_class=HTMLResponse)
+def portal_settings_page(ctx: PortalUiDep) -> HTMLResponse:
+    from acadmess.ingestion.pdf_parser import is_docling_available
+
+    snap = load_portal_snapshot(ctx)
+    cfg = ctx.container.settings
+    deep_ready = is_docling_available()
+    body_html = f"""
+<div class="hero-row">
+  <div>
+    <h1 class="hero-title">Settings</h1>
+    <p class="hero-sub">Active extraction &amp; retrieval capabilities for your local workspace. Use AcadMess Desktop Settings to download or toggle optional models.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card card-pad">
+    <h2 class="section-title" style="margin-bottom:12px;">Extraction Capabilities</h2>
+    <div style="display:grid;gap:10px;font-size:0.9rem;color:var(--text-secondary);">
+      <div><strong>Basic Text Extraction:</strong> <span class="badge pub">Enabled</span> (PDF, PPTX, DOCX, .ipynb, Images)</div>
+      <div><strong>Deep Extraction (Docling + OCR):</strong> <span class="badge {'pub' if deep_ready else 'draft'}">{'Installed' if deep_ready else 'Not installed'}</span></div>
+      <div><strong>Slide Rendering Mode:</strong> <span class="badge">{esc(cfg.libreoffice_mode)}</span></div>
+    </div>
+  </div>
+
+  <div class="card card-pad">
+    <h2 class="section-title" style="margin-bottom:12px;">Retrieval &amp; Workers</h2>
+    <div style="display:grid;gap:10px;font-size:0.9rem;color:var(--text-secondary);">
+      <div><strong>Cross-Encoder Reranker:</strong> <span class="badge {'pub' if cfg.reranker_enabled else 'draft'}">{'Enabled' if cfg.reranker_enabled else 'Disabled'}</span></div>
+      <div><strong>Ingestion Workers:</strong> {cfg.ingestion_workers}</div>
+      <div><strong>Library:</strong> {len(snap.subjects)} subjects &middot; {len(snap.docs)} documents</div>
+    </div>
+  </div>
+</div>
+"""
+    return _render_page(
+        ctx,
+        snap,
+        title="Settings",
+        active_nav="settings",
+        body_html=body_html,
+    )

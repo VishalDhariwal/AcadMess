@@ -2,8 +2,6 @@ name: Release Local Edition Bundle
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -30,21 +28,23 @@ jobs:
             docker/local/nginx.conf \
             docker/local/mcp-gateway.conf \
             docs/LOCAL_EDITION.md
+          (cd dist && sha256sum acadmess-local.zip > acadmess-local.zip.sha256)
 
-      - name: Resolve release tag
-        id: release_tag
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=v0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish Release
+      - name: Attach Local Edition bundle to Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release_tag.outputs.tag }}
-          name: AcadMess Local ${{ steps.release_tag.outputs.tag }}
           make_latest: true
           generate_release_notes: true
-          files: dist/acadmess-local.zip
+          files: |
+            dist/acadmess-local.zip
+            dist/acadmess-local.zip.sha256
+
+      - name: Upload bundle artifact (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: acadmess-local-bundle
+          path: |
+            dist/acadmess-local.zip
+            dist/acadmess-local.zip.sha256

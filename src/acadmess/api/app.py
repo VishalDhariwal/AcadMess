@@ -294,6 +294,16 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/capabilities")
+    def capabilities() -> dict[str, object]:
+        from acadmess.ingestion.pdf_parser import is_docling_available
+
+        return {
+            "deep_extraction": is_docling_available(),
+            "reranker_enabled": cfg.reranker_enabled,
+            "libreoffice_mode": cfg.libreoffice_mode,
+        }
+
     if oauth_enabled and auth_settings is not None:
         if cfg.deployment_mode == "local":
             @app.get("/.well-known/oauth-authorization-server")

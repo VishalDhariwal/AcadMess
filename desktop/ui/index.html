@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AcadMess</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="aura-bg" aria-hidden="true">
+    <div class="dot-grid"></div>
+    <div class="aura-orb aura-orb-a"></div>
+    <div class="aura-orb aura-orb-b"></div>
+  </div>
+
+  <div class="splash-root" id="splash-root">
+    <header class="splash-top">
+      <div class="splash-brand">
+        <img src="acadmess-logo.png" alt="AcadMess" />
+        <span>AcadMess</span>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="ghost-btn" id="btn-open-settings">Settings</button>
+        <button type="button" class="ghost-btn" id="btn-open-ctrl">Controls &amp; Logs</button>
+      </div>
+    </header>
+
+    <main class="splash-center">
+      <div class="logo-stage" id="logo-stage">
+        <div class="logo-halo"></div>
+        <svg class="logo-orbit" viewBox="0 0 108 108" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="orbitGrad" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2563eb" />
+              <stop offset="100%" stop-color="#7c3aed" />
+            </linearGradient>
+          </defs>
+          <circle cx="54" cy="54" r="50" stroke="rgba(124, 58, 237, 0.14)" stroke-width="2.5" />
+          <path d="M54 4 A50 50 0 0 1 104 54" stroke="url(#orbitGrad)" stroke-width="3" stroke-linecap="round" />
+        </svg>
+        <div class="logo-tile">
+          <img src="acadmess-logo.png" alt="AcadMess logo" />
+        </div>
+        <div class="logo-check-badge" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </div>
+      </div>
+
+      <h1 class="splash-title" id="boot-heading">Preparing AcadMess…</h1>
+      <p class="splash-sub" id="boot-sub">Checking Docker Desktop and initializing your local workspace.</p>
+
+      <div class="progress-shell" aria-hidden="true">
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+
+      <div class="stepper" id="stepper">
+        <div class="step-item" id="step-docker">
+          <span class="step-dot"></span>
+          <span class="step-name">Docker</span>
+          <span class="step-state">Checking</span>
+        </div>
+        <div class="step-item" id="step-db">
+          <span class="step-dot"></span>
+          <span class="step-name">Database</span>
+          <span class="step-state">Waiting</span>
+        </div>
+        <div class="step-item" id="step-app">
+          <span class="step-dot"></span>
+          <span class="step-name">App Engine</span>
+          <span class="step-state">Waiting</span>
+        </div>
+        <div class="step-item" id="step-mcp">
+          <span class="step-dot"></span>
+          <span class="step-name">Worker &amp; MCP</span>
+          <span class="step-state">Waiting</span>
+        </div>
+      </div>
+
+      <div id="alert-box"></div>
+
+      <div class="btn-row" style="justify-content:center;" id="action-row">
+        <button type="button" class="btn btn-primary" id="btn-primary-action" style="display:none;"></button>
+        <button type="button" class="btn btn-outline" id="btn-retry" style="display:none;">Retry</button>
+        <button type="button" class="btn btn-accent" id="btn-open-web" style="display:none;">Open AcadMess</button>
+      </div>
+
+      <button type="button" class="details-toggle" id="btn-toggle-details" hidden>
+        Show container details &#9662;
+      </button>
+      <div class="details-panel" id="details-panel" hidden>
+        <div class="svc-list" id="svc-list" style="margin-top:0;"></div>
+      </div>
+    </main>
+
+    <footer class="splash-foot" id="meta-line">Initializing local workspace…</footer>
+  </div>
+
+  <script src="launcher.js"></script>
+</body>
+</html>

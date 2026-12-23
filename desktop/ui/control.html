@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AcadMess Controls &amp; Logs</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="wrap" style="padding:20px;">
+    <div class="brand-hdr">
+      <div class="brand-title">
+        <span>AcadMess Controls</span>
+        <span class="brand-badge" id="ram-badge">Checking...</span>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-open-settings">Settings</button>
+        <button type="button" class="btn btn-accent btn-sm" id="btn-open-web">Open Web App</button>
+      </div>
+    </div>
+
+    <div id="ctrl-alert"></div>
+
+    <div class="card">
+      <h2>Services</h2>
+      <div class="svc-list" id="ctrl-svc-list"></div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-start">Start</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-restart">Restart</button>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-stop">Stop</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Remote Tunnel (MCP)</h2>
+      <p class="muted" id="tunnel-status">Checking tunnel state...</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-cf-start">Start Cloudflare Quick Tunnel</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-tunnel-stop">Stop Tunnels</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <h2 style="margin:0;">Container Logs</h2>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-logs">Refresh</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-copy-logs">Copy</button>
+        </div>
+      </div>
+      <div class="tabs" id="log-tabs">
+        <button type="button" class="tab active" data-svc="all">All</button>
+        <button type="button" class="tab" data-svc="acadmess">App</button>
+        <button type="button" class="tab" data-svc="acadmess-worker">Worker</button>
+        <button type="button" class="tab" data-svc="postgres">Postgres</button>
+        <button type="button" class="tab" data-svc="mcp-gateway">Gateway</button>
+      </div>
+      <pre class="log-box" id="log-box">Loading logs...</pre>
+    </div>
+  </div>
+  <script src="control.js"></script>
+</body>
+</html>
