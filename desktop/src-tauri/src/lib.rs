@@ -101,7 +101,7 @@ pub fn run() {
                       try {
                         const u = new URL(a.href);
                         if ((u.protocol === 'http:' || u.protocol === 'https:') &&
-                            u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') {
+                            u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== 'tauri.localhost') {
                           a.removeAttribute('target');
                         }
                       } catch (_) {}
@@ -112,7 +112,7 @@ pub fn run() {
                     let scheme = url.scheme();
                     if scheme == "http" || scheme == "https" {
                         let host = url.host_str().unwrap_or("");
-                        if host != "localhost" && host != "127.0.0.1" {
+                        if host != "localhost" && host != "127.0.0.1" && host != "tauri.localhost" {
                             open_url_in_os_browser(&main_handle, url.as_str());
                             return false;
                         }
@@ -127,7 +127,7 @@ pub fn run() {
                     let scheme = url.scheme();
                     if scheme == "http" || scheme == "https" {
                         let host = url.host_str().unwrap_or("");
-                        if host != "localhost" && host != "127.0.0.1" {
+                        if host != "localhost" && host != "127.0.0.1" && host != "tauri.localhost" {
                             open_url_in_os_browser(&main_handle_nw, url.as_str());
                             return tauri::webview::NewWindowResponse::Deny;
                         }
