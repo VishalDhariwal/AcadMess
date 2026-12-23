@@ -25,6 +25,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install minimal dependencies
+        run: pip install --no-cache-dir fastapi
+
       - name: Export static landing site
         run: python scripts/export_landing_site.py --out dist-site
 
